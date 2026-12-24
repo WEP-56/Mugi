@@ -1,0 +1,24 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Logs & temporary files
+*.log
+*.tmp
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+.vs/
+*.swp
+*.swo
+*~
+
+# Local reference & archive directories
+frontend-design-react/
+example/
+验证资产（20261214归档）/
