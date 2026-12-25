@@ -5,6 +5,9 @@ use gpui::{AssetSource, SharedString};
 pub struct MugiAssets;
 
 const ASSET_PATHS: &[&str] = &[
+    "browsers/edge.svg",
+    "browsers/chrome.svg",
+    "browsers/firefox.svg",
     "icon.png",
     // Site & brand icons
     "icons/mugi.svg",
@@ -26,6 +29,15 @@ const ASSET_PATHS: &[&str] = &[
     "icons/unsplash.svg",
     "icons/wikipedia.svg",
     // UI icons
+    "icons/ui/volume.svg",
+    "icons/ui/back-10.svg",
+    "icons/ui/ahead-10.svg",
+    "icons/ui/mute.svg",
+    "icons/ui/play.svg",
+    "icons/ui/pause.svg",
+    "icons/ui/audio.svg",
+    "icons/ui/video.svg",
+    "icons/ui/file.svg",
     "icons/ui/archive.svg",
     "icons/ui/arrow-left.svg",
     "icons/ui/arrow-right.svg",
@@ -99,6 +111,9 @@ const ASSET_PATHS: &[&str] = &[
 impl AssetSource for MugiAssets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "browsers/edge.svg" => Some(include_bytes!("../assets/browsers/edge.svg")),
+            "browsers/chrome.svg" => Some(include_bytes!("../assets/browsers/chrome.svg")),
+            "browsers/firefox.svg" => Some(include_bytes!("../assets/browsers/firefox.svg")),
             "icon.png" => Some(include_bytes!("../icon.png")),
             // Site & brand icons
             "icons/mugi-wordmark.svg" => Some(include_bytes!("../assets/icons/mugi-wordmark.svg")),
@@ -120,6 +135,15 @@ impl AssetSource for MugiAssets {
             "icons/unsplash.svg" => Some(include_bytes!("../assets/icons/unsplash.svg")),
             "icons/wikipedia.svg" => Some(include_bytes!("../assets/icons/wikipedia.svg")),
             // UI icons
+            "icons/ui/volume.svg" => Some(include_bytes!("../assets/icons/ui/volume.svg")),
+            "icons/ui/back-10.svg" => Some(include_bytes!("../assets/icons/ui/back-10.svg")),
+            "icons/ui/ahead-10.svg" => Some(include_bytes!("../assets/icons/ui/ahead-10.svg")),
+            "icons/ui/mute.svg" => Some(include_bytes!("../assets/icons/ui/mute.svg")),
+            "icons/ui/play.svg" => Some(include_bytes!("../assets/icons/ui/play.svg")),
+            "icons/ui/pause.svg" => Some(include_bytes!("../assets/icons/ui/pause.svg")),
+            "icons/ui/audio.svg" => Some(include_bytes!("../assets/icons/ui/audio.svg")),
+            "icons/ui/video.svg" => Some(include_bytes!("../assets/icons/ui/video.svg")),
+            "icons/ui/file.svg" => Some(include_bytes!("../assets/icons/ui/file.svg")),
             "icons/ui/archive.svg" => Some(include_bytes!("../assets/icons/ui/archive.svg")),
             "icons/ui/arrow-left.svg" => Some(include_bytes!("../assets/icons/ui/arrow-left.svg")),
             "icons/ui/arrow-right.svg" => {

@@ -13,6 +13,32 @@ use crate::theme::{LayoutMetrics, Theme};
 use crate::workspace::{BookmarkFolder, BookmarkItem, BookmarkNode, Folder, Tab, ToolbarMode};
 use crate::{BookmarkOpenTarget, CommandMode, MenuKind, Panel};
 
+// Archive and Add take 32px each, with 16px padding/margin around the
+// switcher. Each 32px slot after the first also needs a 4px gap.
+fn dock_range(inner: f32, count: usize, current: usize) -> std::ops::Range<usize> {
+    let slots = (((inner - 80. + 4.) / 36.).floor() as usize).max(1);
+    if count <= slots {
+        return 0..count;
+    }
+    let visible = slots - 1;
+    let start = current.saturating_sub(visible / 2).min(count - visible);
+    start..start + visible
+}
+
+#[test]
+fn dock_keeps_current_and_reserves_more() {
+    assert_eq!(dock_range(220., 4, 3), 0..4);
+    assert_eq!(dock_range(220., 10, 9), 7..10);
+    assert_eq!(dock_range(220., 10, 4), 3..6);
+    for width in 180..390 {
+        for current in 0..32 {
+            let range = dock_range(width as f32, 32, current);
+            assert!(range.contains(&current));
+            assert!(80 + (range.len() + 1) * 36 - 4 <= width);
+        }
+    }
+}
+
 impl MugiApp {
     pub(crate) fn render_sidebar(
         &mut self,
@@ -21,10 +47,11 @@ impl MugiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let drawer = (m.narrow || !self.sidebar_open) && self.peek;
-        let compact = m.narrow && !self.peek;
+        let reveal = self.motion.drawer();
+        let drawer = (m.narrow || !self.sidebar_open) && (self.peek || reveal > 0.);
+        let compact = m.narrow && !drawer;
         let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
-        let hidden_desktop = !m.narrow && !self.sidebar_open && !self.peek;
+        let hidden_desktop = !m.narrow && !self.sidebar_open && !drawer && m.rail <= m.edge;
 
         if hidden_desktop {
             return div()
@@ -77,18 +104,30 @@ impl MugiApp {
         let split_pair = space.split.clone();
         let favorites = self.workspace.favorites.clone();
         let bookmarks = self.workspace.bookmarks.clone();
-        let bookmarks_expanded = self.workspace.bookmarks_expanded;
-        let spaces = self.workspace.spaces.clone();
+        let bookmarks_expanded =
+            self.workspace.bookmarks_expanded || self.drag.expanded.contains("bm-root");
+        let spaces = &self.workspace.spaces;
+        let selected = spaces
+            .iter()
+            .position(|s| s.id == space.id)
+            .unwrap_or_default();
+        let visible = dock_range(width - 2. * pad, spaces.len(), selected);
+        let overflow = visible.len() < spaces.len();
         let current_space_id = self.workspace.current.clone();
         let pinned_ids = space.pinned.clone();
         let today_ids = space.today.clone();
-        let has_active = self.workspace.active_tab().is_some();
 
         let mut container = div()
             .id("mugi-sidebar")
+            .on_scroll(cx.listener(Self::sidebar_wheel))
             .absolute()
             .top(px(top_offset))
-            .left(px(if drawer { 6.0 } else { 0.0 }))
+            .left(px(if drawer {
+                6. - (1. - reveal) * (width + 6.)
+            } else {
+                m.rail - width
+            }))
+            .opacity(0.65 + 0.35 * self.motion.space())
             .bottom(px(if drawer { m.edge } else { 0.0 }))
             .w(px(width))
             .flex()
@@ -110,6 +149,7 @@ impl MugiApp {
                 .rounded(px(12.0))
                 .pt(px(m.pad))
                 .shadow(theme.float_shadow())
+                .on_drop(cx.listener(Self::drop_internal))
                 .occlude();
         } else if sidebar_toolbar {
             container = container.pt(px(0.0));
@@ -117,7 +157,6 @@ impl MugiApp {
 
         // Integrated sidebar toolbar (when toolbar_mode == Sidebar)
         if sidebar_toolbar {
-            let split_on = split_pair.is_some();
             let sidebar_expanded = if m.narrow {
                 self.peek
             } else {
@@ -198,29 +237,6 @@ impl MugiApp {
                             ),
                     )
                     .when(!compact, |d| {
-                        let split_color = if split_on { ink } else { muted };
-                        let mut split_btn = tool_button(
-                            "side-split-btn",
-                            28.0,
-                            7.0,
-                            split_color,
-                            ink,
-                            hover_bg,
-                            split_on,
-                            !has_active,
-                        )
-                        .child(ui_icon(
-                            "icons/ui/columns-2.svg",
-                            16.5,
-                            split_color,
-                        ));
-                        if has_active {
-                            split_btn = split_btn.on_click(cx.listener(
-                                |this, _: &ClickEvent, window, cx| {
-                                    this.toggle_split_view(window, cx);
-                                },
-                            ));
-                        }
                         d.child(
                             div()
                                 .flex()
@@ -232,7 +248,7 @@ impl MugiApp {
                                         .min_w_0()
                                         .child(self.render_address_bar(false, true, m, theme, cx)),
                                 )
-                                .child(split_btn),
+                                .child(self.split_button(true, theme, cx)),
                         )
                     }),
             );
@@ -260,10 +276,8 @@ impl MugiApp {
 
                 div()
                     .id(SharedString::from(format!("fav-{id}")))
-                    .child(self.drop_zone(Zone::Bookmark(id.clone())))
-                    .on_drag(self.drag_item(&id, &item.title), |item, _, _, cx| {
-                        cx.new(|_| item.clone())
-                    })
+                    .child(self.drop_zone(Zone::Favorite(id.clone())))
+                    .on_drag(self.drag_item(&id, &item.title), crate::drag::preview)
                     .flex_1()
                     .min_w_0()
                     .h(px(fav_h))
@@ -274,8 +288,15 @@ impl MugiApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
-                    .hover(move |s| s.bg(fav_hover_bg))
-                    .child(site_mark_for_favorite(icon, theme.ink, compact))
+                    .active(|s| s.opacity(0.76))
+                    .child(crate::motion::hover_fill(fav_radius, fav_hover_bg))
+                    .hover(|s| s)
+                    .child(match self.workspace.icons.get(&url) {
+                        Some(image) => gpui::img(image)
+                            .size(px(if compact { 18. } else { 20. }))
+                            .into_any_element(),
+                        None => site_mark_for_favorite(icon, theme.ink, compact).into_any_element(),
+                    })
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
                         let target = if ev.modifiers().shift {
                             BookmarkOpenTarget::Split
@@ -324,6 +345,24 @@ impl MugiApp {
             }
         }
 
+        if favorites.is_empty() && self.drag.pointer.is_some() && !compact {
+            container = container.child(
+                div()
+                    .mx(px(pad))
+                    .flex_none()
+                    .h(px(m.fav_h))
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(theme.hover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(theme.muted)
+                    .text_xs()
+                    .child("拖到这里添加高频收藏")
+                    .child(self.drop_zone(Zone::Bookmarks("bm-favorites".into()))),
+            );
+        }
         // Scrollable body: Bookmarks Tree + Pinned Tabs + Temporary (Today) Tabs
         let mut scroll_body = div()
             .flex()
@@ -338,11 +377,6 @@ impl MugiApp {
             let muted = theme.muted;
             let ink = theme.ink;
             let hover_bg = theme.hover;
-            let chev = if bookmarks_expanded {
-                "icons/ui/chevron-down.svg"
-            } else {
-                "icons/ui/chevron-right.svg"
-            };
 
             let mut bm_section = div().flex().flex_col().mb(px(bm_mb)).child(
                 div()
@@ -372,15 +406,21 @@ impl MugiApp {
                             .items_center()
                             .gap(px(5.0))
                             .cursor_pointer()
+                            .active(|s| s.opacity(0.76))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
                             .hover(move |s| s.text_color(ink).bg(hover_bg))
                             .child("收藏夹")
-                            .child(ui_icon(chev, 13.0, muted))
+                            .child(
+                                self.motion
+                                    .chevron("bm-root", bookmarks_expanded, 13., muted),
+                            )
                             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                                 this.workspace.bookmarks_expanded =
                                     !this.workspace.bookmarks_expanded;
+                                this.motion
+                                    .fold("bm-root", this.workspace.bookmarks_expanded);
                                 cx.notify();
                             })),
                     )
@@ -540,8 +580,10 @@ impl MugiApp {
                     .when(compact, |d| d.justify_center())
                     .when(!compact, |d| d.pl(px(10.0)).pr(px(10.0)).gap(px(10.0)))
                     .cursor_pointer()
+                    .active(|s| s.opacity(0.76))
                     .text_color(muted)
-                    .hover(move |s| s.bg(hover_bg))
+                    .child(crate::motion::hover_fill(8., hover_bg))
+                    .hover(|s| s)
                     .child(
                         div()
                             .w(px(18.0))
@@ -579,12 +621,18 @@ impl MugiApp {
 
         container = container.child(
             div()
-                .id("sidebar-scroll-area")
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.sidebar_scroll)
-                .child(scroll_body),
+                .child(self.drop_zone(Zone::Tail))
+                .child(
+                    div()
+                        .id("sidebar-scroll-area")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.sidebar_scroll)
+                        .child(scroll_body),
+                ),
         );
 
         // Bottom dock: Archive | Space Switcher Icons | Add (no SidebarCat)
@@ -595,6 +643,11 @@ impl MugiApp {
         let space_shadow = theme.shadow();
         let archive_open = matches!(self.panel, Some(Panel::Archive));
 
+        let more = tool_button("all-spaces", 32., 7., muted, ink, hover_bg, false, false)
+            .child(ui_icon("icons/ui/ellipsis.svg", 18., muted))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_menu(MenuKind::Spaces, window.mouse_position(), None, cx);
+            }));
         let bottom_dock = div()
             .flex_none()
             .px(px(pad))
@@ -633,51 +686,59 @@ impl MugiApp {
                     this.open_archive(window, cx);
                 })),
             )
-            .when(!compact, |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .px(px(5.0))
-                        .mx(px(3.0))
-                        .children(spaces.iter().map(|s| {
-                            let sid = s.id.clone();
-                            let sid_ctx = s.id.clone();
-                            let is_current = sid == current_space_id;
-                            let icon_color = if is_current { ink } else { muted };
-                            let mut btn = div()
-                                .id(SharedString::from(format!("space-btn-{sid}")))
-                                .w(px(32.0))
-                                .h(px(30.0))
-                                .rounded(px(8.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .child(space_mark(s.icon, 17.0, icon_color));
-                            if is_current {
-                                btn = btn.bg(surface).shadow(space_shadow.clone());
-                            } else {
-                                btn = btn.hover(move |st| st.bg(hover_bg));
-                            }
-                            btn.on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                                this.switch_space(&sid, cx);
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
-                                    cx.stop_propagation();
-                                    this.open_menu(
-                                        MenuKind::Space,
-                                        ev.position,
-                                        Some(sid_ctx.clone()),
-                                        cx,
-                                    );
-                                }),
-                            )
-                        })),
-                )
+            .child(if compact {
+                more.into_any_element()
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(5.0))
+                    .mx(px(3.0))
+                    .children(spaces[visible].iter().map(|s| {
+                        let sid = s.id.clone();
+                        let sid_ctx = s.id.clone();
+                        let is_current = sid == current_space_id;
+                        let icon_color = s
+                            .color
+                            .map(|rgb| gpui::rgb(rgb).into())
+                            .unwrap_or(if is_current { ink } else { muted });
+                        let mut btn = div()
+                            .id(SharedString::from(format!("space-btn-{sid}")))
+                            .w(px(32.0))
+                            .h(px(30.0))
+                            .rounded(px(8.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .active(|s| s.opacity(0.76))
+                            .child(space_mark(s.icon, 17.0, icon_color));
+                        if is_current {
+                            btn = btn
+                                .bg(surface.opacity(self.motion.space()))
+                                .shadow(space_shadow.clone());
+                        } else {
+                            btn = btn.hover(move |st| st.bg(hover_bg));
+                        }
+                        btn.on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.switch_space(&sid, cx);
+                        }))
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _w, cx| {
+                                cx.stop_propagation();
+                                this.open_menu(
+                                    MenuKind::Space,
+                                    ev.position,
+                                    Some(sid_ctx.clone()),
+                                    cx,
+                                );
+                            }),
+                        )
+                    }))
+                    .when(overflow, |d| d.child(more))
+                    .into_any_element()
             })
             .child(
                 tool_button(
@@ -697,7 +758,12 @@ impl MugiApp {
                 })),
             );
 
-        container.child(bottom_dock).into_any_element()
+        container
+            .when_some(self.activity_strip(compact, theme, cx), |d, strip| {
+                d.child(strip)
+            })
+            .child(bottom_dock)
+            .into_any_element()
     }
 
     fn render_bookmark_node(
@@ -728,7 +794,10 @@ impl MugiApp {
         let pad_left = (depth.min(4) as f32) * 14.0 + 29.0;
         let row_h = (m.row - 5.0).max(26.0);
         let hover_bg = theme.hover;
-        let icon = icon_for(&item.url);
+        let mark = match self.workspace.icons.get(&item.url) {
+            Some(image) => gpui::img(image).size(px(15.)).into_any_element(),
+            None => site_mark(icon_for(&item.url), 15., theme.ink).into_any_element(),
+        };
 
         if is_editing {
             return div()
@@ -751,7 +820,7 @@ impl MugiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(site_mark(icon, 15.0, theme.ink)),
+                                .child(mark),
                         )
                         .child(self.inline_input.clone()),
                 )
@@ -771,9 +840,7 @@ impl MugiApp {
                 div()
                     .id(SharedString::from(format!("bm-link-{id}")))
                     .child(self.drop_zone(Zone::Bookmark(id.clone())))
-                    .on_drag(self.drag_item(&id, &item.title), |item, _, _, cx| {
-                        cx.new(|_| item.clone())
-                    })
+                    .on_drag(self.drag_item(&id, &item.title), crate::drag::preview)
                     .h(px(row_h))
                     .pl(px(pad_left))
                     .pr(px(10.0))
@@ -782,8 +849,10 @@ impl MugiApp {
                     .items_center()
                     .gap(px(8.0))
                     .cursor_pointer()
+                    .active(|s| s.opacity(0.76))
                     .text_color(theme.ink)
-                    .hover(move |s| s.bg(hover_bg))
+                    .child(crate::motion::hover_fill(7., hover_bg))
+                    .hover(|s| s)
                     .child(
                         div()
                             .w(px(18.0))
@@ -791,7 +860,7 @@ impl MugiApp {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(site_mark(icon, 15.0, theme.ink)),
+                            .child(mark),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(title.clone()))
                     .on_click(cx.listener(move |this, ev: &ClickEvent, _w, cx| {
@@ -833,6 +902,7 @@ impl MugiApp {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let expanded = folder.expanded || self.drag.expanded.contains(&folder.id);
         let is_editing = self.editing.as_deref() == Some(folder.id.as_str());
         let pad_left = (depth.min(4) as f32) * 14.0 + 10.0;
         let row_h = (m.row - 5.0).max(26.0);
@@ -840,11 +910,6 @@ impl MugiApp {
         let muted = theme.muted;
         let id = folder.id.clone();
         let id_ctx = id.clone();
-        let chev = if folder.expanded {
-            "icons/ui/chevron-down.svg"
-        } else {
-            "icons/ui/chevron-right.svg"
-        };
 
         let header = if is_editing {
             div()
@@ -879,10 +944,8 @@ impl MugiApp {
                 .child(
                     div()
                         .id(SharedString::from(format!("bm-folder-{id}")))
-                        .child(self.drop_zone(Zone::Bookmarks(id.clone())))
-                        .on_drag(self.drag_item(&id, &folder.name), |item, _, _, cx| {
-                            cx.new(|_| item.clone())
-                        })
+                        .child(self.drop_zone(Zone::BookmarkFolder(id.clone())))
+                        .on_drag(self.drag_item(&id, &folder.name), crate::drag::preview)
                         .h(px(row_h))
                         .pl(px(pad_left))
                         .pr(px(10.0))
@@ -891,9 +954,11 @@ impl MugiApp {
                         .items_center()
                         .gap(px(6.0))
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.76))
                         .text_color(theme.ink)
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(ui_icon(chev, 13.0, muted))
+                        .child(crate::motion::hover_fill(7., hover_bg))
+                        .hover(|s| s)
+                        .child(self.motion.chevron(&id, expanded, 13., muted))
                         .child(
                             div()
                                 .w(px(18.0))
@@ -901,7 +966,7 @@ impl MugiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(folder_mark(folder.expanded, muted)),
+                                .child(folder_mark(expanded, muted)),
                         )
                         .child(
                             div()
@@ -912,6 +977,7 @@ impl MugiApp {
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                             this.workspace.toggle_bookmark_folder(&id_toggle);
+                            this.motion.fold(&id_toggle, !expanded);
                             cx.notify();
                         }))
                         .on_mouse_down(
@@ -931,7 +997,7 @@ impl MugiApp {
         };
 
         let mut wrap = div().flex().flex_col().child(header);
-        if folder.expanded {
+        if expanded {
             if folder.children.is_empty() {
                 let parent_id = folder.id.clone();
                 let empty_ml = ((depth + 1).min(4) as f32) * 14.0 + 10.0;
@@ -947,9 +1013,11 @@ impl MugiApp {
                         .items_center()
                         .gap(px(8.0))
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.76))
                         .text_size(px(12.5))
                         .text_color(muted)
-                        .hover(move |s| s.bg(hover_bg))
+                        .child(crate::motion::hover_fill(8., hover_bg))
+                        .hover(|s| s)
                         .child(ui_icon("icons/ui/plus.svg", 14.0, muted))
                         .child("添加收藏")
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -976,18 +1044,14 @@ impl MugiApp {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let expanded = folder.expanded || self.drag.expanded.contains(&folder.id);
         let is_editing = self.editing.as_deref() == Some(folder.id.as_str());
-        let selected = !folder.expanded && folder.items.iter().any(|x| x == active_id);
+        let selected = !expanded && folder.items.iter().any(|x| x == active_id);
         let row_h = (m.row - 3.0).max(28.0);
         let hover_bg = theme.hover;
         let muted = theme.muted;
         let id = folder.id.clone();
         let id_ctx = id.clone();
-        let chev = if folder.expanded {
-            "icons/ui/chevron-down.svg"
-        } else {
-            "icons/ui/chevron-right.svg"
-        };
 
         let header = if is_editing {
             div()
@@ -1019,10 +1083,11 @@ impl MugiApp {
             let id_toggle = id.clone();
             let mut row = div()
                 .id(SharedString::from(format!("pinned-folder-{id}")))
-                .child(self.drop_zone(Zone::Folder(id.clone())))
-                .on_drag(self.drag_item(&id, &folder.name), |item, _, _, cx| {
-                    cx.new(|_| item.clone())
+                .when(!selected, |d| {
+                    d.child(crate::motion::hover_fill(8., hover_bg))
                 })
+                .child(self.drop_zone(Zone::Folder(id.clone())))
+                .on_drag(self.drag_item(&id, &folder.name), crate::drag::preview)
                 .h(px(row_h))
                 .rounded(px(8.0))
                 .flex()
@@ -1030,6 +1095,7 @@ impl MugiApp {
                 .when(compact, |d| d.justify_center())
                 .when(!compact, |d| d.pl(px(10.0)).pr(px(10.0)).gap(px(10.0)))
                 .cursor_pointer()
+                .active(|s| s.opacity(0.76))
                 .text_color(theme.ink)
                 .child(
                     div()
@@ -1038,7 +1104,7 @@ impl MugiApp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(folder_mark(folder.expanded, muted)),
+                        .child(folder_mark(expanded, muted)),
                 )
                 .when(!compact, |d| {
                     d.child(
@@ -1048,7 +1114,7 @@ impl MugiApp {
                             .truncate()
                             .child(folder.name.clone()),
                     )
-                    .child(ui_icon(chev, 15.0, muted))
+                    .child(self.motion.chevron(&id, expanded, 15., muted))
                 })
                 .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                     if compact {
@@ -1058,6 +1124,7 @@ impl MugiApp {
                         }
                     } else if let Some(f) = this.workspace.folders.get_mut(&id_toggle) {
                         f.expanded = !f.expanded;
+                        this.motion.fold(&id_toggle, f.expanded);
                     }
                     cx.notify();
                 }))
@@ -1074,21 +1141,20 @@ impl MugiApp {
                     .shadow(theme.shadow())
                     .font_weight(FontWeight::MEDIUM);
             } else {
-                row = row.hover(move |s| s.bg(hover_bg));
+                row = row.hover(|s| s);
             }
             div().py(px(1.0)).child(row).into_any_element()
         };
 
         let mut wrap = div().flex().flex_col().child(header);
-        let show_children =
-            folder.expanded && (!compact || folder.items.iter().any(|x| x == active_id));
+        let show_children = expanded && (!compact || folder.items.iter().any(|x| x == active_id));
         if show_children {
             if folder.items.is_empty() {
                 let fid = folder.id.clone();
                 wrap = wrap.child(
                     div()
                         .id(SharedString::from(format!("pinned-empty-{fid}")))
-                        .child(self.drop_zone(Zone::Folder(fid.clone())))
+                        .child(self.drop_zone(Zone::List(fid.clone())))
                         .ml(px(10.0))
                         .h(px((m.row - 6.0).max(26.0)))
                         .px(px(10.0))
@@ -1097,9 +1163,11 @@ impl MugiApp {
                         .items_center()
                         .gap(px(8.0))
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.76))
                         .text_size(px(12.5))
                         .text_color(muted)
-                        .hover(move |s| s.bg(hover_bg))
+                        .child(crate::motion::hover_fill(8., hover_bg))
+                        .hover(|s| s)
                         .child(ui_icon("icons/ui/plus.svg", 15.0, muted))
                         .child("添加标签页")
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -1198,6 +1266,20 @@ impl MugiApp {
         let id_home = id.clone();
         let label_for_dbl = label.clone();
 
+        let page = self.live.get(&id);
+        let audio = (tab.muted || page.is_some_and(|p| p.playing)).then_some(tab.muted);
+        let favicon = page
+            .and_then(|p| p.favicon.as_ref())
+            .filter(|(url, _)| url == tab.url() && home_return.is_none());
+        let mark = match favicon.map(|(_, image)| image.clone()).or_else(|| {
+            self.workspace
+                .icons
+                .get(tab.home.as_deref().unwrap_or_else(|| tab.url()))
+        }) {
+            Some(image) => gpui::img(image).size(px(icon_sz)).into_any_element(),
+            None => site_mark(icon, icon_sz, ink).into_any_element(),
+        };
+        let audio_id = id.clone();
         let mut icon_el = div()
             .id(SharedString::from(format!("tab-icon-{id}")))
             .w(px(18.0))
@@ -1205,7 +1287,7 @@ impl MugiApp {
             .flex()
             .items_center()
             .justify_center()
-            .child(site_mark(icon, icon_sz, ink));
+            .child(mark);
 
         if let Some(home_url) = home_return {
             icon_el = icon_el.on_mouse_down(
@@ -1220,10 +1302,11 @@ impl MugiApp {
 
         let mut row = div()
             .id(SharedString::from(format!("tab-row-el-{id}")))
-            .child(self.drop_zone(Zone::Tab(id.clone())))
-            .on_drag(self.drag_item(&id, &label), |item, _, _, cx| {
-                cx.new(|_| item.clone())
+            .when(!is_active && !is_partner, |d| {
+                d.child(crate::motion::hover_fill(8., hover_bg))
             })
+            .child(self.drop_zone(Zone::Tab(id.clone())))
+            .on_drag(self.drag_item(&id, &label), crate::drag::preview)
             .group(group_name.clone())
             .relative()
             .h(px(row_h))
@@ -1231,6 +1314,7 @@ impl MugiApp {
             .flex()
             .items_center()
             .cursor_pointer()
+            .active(|s| s.opacity(0.76))
             .text_color(if tab.sleeping { muted } else { ink })
             .when(compact, |d| d.justify_center())
             .when(!compact, |d| {
@@ -1239,6 +1323,29 @@ impl MugiApp {
                     .gap(px(10.0))
             })
             .child(icon_el)
+            .when_some(audio.filter(|_| !compact), |row, muted| {
+                row.child(
+                    div()
+                        .id(SharedString::from(format!("sound-{id}")))
+                        .flex_none()
+                        .rounded_md()
+                        .hover(move |s| s.bg(hover_bg))
+                        .child(ui_icon(
+                            if muted {
+                                "icons/ui/mute.svg"
+                            } else {
+                                "icons/ui/volume.svg"
+                            },
+                            16.,
+                            ink,
+                        ))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_mute(&audio_id, cx);
+                        })),
+                )
+            })
             .when(!compact, |d| {
                 d.child(div().flex_1().min_w_0().truncate().child(label))
             })
@@ -1266,13 +1373,13 @@ impl MugiApp {
 
         if is_active {
             row = row
-                .bg(theme.surface)
+                .bg(theme.surface.opacity(0.4 + 0.6 * self.motion.selection()))
                 .shadow(theme.shadow())
                 .font_weight(FontWeight::MEDIUM);
         } else if is_partner {
             row = row.bg(hover_bg);
         } else {
-            row = row.hover(move |s| s.bg(hover_bg));
+            row = row.hover(move |s| s.text_color(ink));
         }
 
         if !compact && !tab.sleeping {
@@ -1292,6 +1399,7 @@ impl MugiApp {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .active(|s| s.opacity(0.76))
                 .when(!is_active, |d| {
                     d.opacity(0.0).group_hover(group_name, |s| s.opacity(1.0))
                 })

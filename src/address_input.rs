@@ -176,7 +176,11 @@ pub struct TextInput {
 impl EventEmitter<InputEvent> for TextInput {}
 
 impl TextInput {
-    pub fn new(placeholder: impl Into<SharedString>, style: InputStyle, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        placeholder: impl Into<SharedString>,
+        style: InputStyle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
             content: "".into(),
@@ -231,7 +235,11 @@ impl TextInput {
         self.marked_range.is_some()
     }
 
-    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
         self.placeholder = placeholder.into();
         cx.notify();
     }
@@ -241,7 +249,12 @@ impl TextInput {
         cx.notify();
     }
 
-    pub fn set_value(&mut self, value: impl Into<SharedString>, window: &Window, cx: &mut Context<Self>) {
+    pub fn set_value(
+        &mut self,
+        value: impl Into<SharedString>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let s = value.into();
         let len = s.len();
         self.content = s;
@@ -842,7 +855,10 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::new(
                         point(bounds.left() + cursor_pos, bounds.top() + px(1.0)),
-                        size(px(1.5), (bounds.bottom() - bounds.top() - px(2.0)).max(px(10.0))),
+                        size(
+                            px(1.5),
+                            (bounds.bottom() - bounds.top() - px(2.0)).max(px(10.0)),
+                        ),
                     ),
                     caret_color,
                 )),

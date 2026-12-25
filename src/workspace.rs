@@ -32,6 +32,8 @@ pub fn relative_time(time_ms: u64) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tab {
+    #[serde(default)]
+    pub muted: bool,
     pub id: String,
     #[serde(skip)]
     pub page_title: String,
@@ -160,6 +162,8 @@ impl SpaceIcon {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Space {
+    #[serde(default)]
+    pub color: Option<u32>,
     pub id: String,
     pub name: String,
     pub icon: SpaceIcon,
@@ -185,6 +189,8 @@ pub struct Placement {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(default)]
+    pub preferences: Preferences,
     pub spaces: Vec<Space>,
     pub current: String,
     pub data: HashMap<String, SpaceData>,
@@ -194,7 +200,47 @@ pub struct Workspace {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Preferences {
+    pub onboarding: bool,
+    pub reduced: bool,
+    pub start_empty: bool,
+    pub engine: Engine,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Engine {
+    #[default]
+    Google,
+    Bing,
+    DuckDuckGo,
+}
+impl Engine {
+    pub fn search(self, s: &str) -> String {
+        let base = match self {
+            Self::Google => return crate::sites::search_url(s),
+            Self::Bing => "https://www.bing.com/search",
+            Self::DuckDuckGo => "https://duckduckgo.com/",
+        };
+        let mut url = url::Url::parse(base).unwrap();
+        url.query_pairs_mut().append_pair("q", s.trim());
+        url.into()
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Visit {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpaceData {
+    #[serde(default)]
+    pub extensions: Vec<ExtensionState>,
+    #[serde(default)]
+    pub downloads: Vec<crate::activity::Download>,
+    #[serde(skip)]
+    pub icons: crate::favicons::Icons,
+    #[serde(default)]
+    pub visits: Vec<Visit>,
     pub favorites: Vec<BookmarkItem>,
     #[serde(default)]
     favorites_initialized: bool,
@@ -205,7 +251,24 @@ pub struct SpaceData {
     pub archive: Vec<ArchiveEntry>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ExtensionState {
+    pub key: String,
+    pub name: String,
+    pub version: String,
+    pub enabled: bool,
+}
+
 impl SpaceData {
+    pub fn record_visit(&mut self, url: String, title: String) {
+        if crate::drag::link(&url).is_none() {
+            return;
+        }
+        self.visits.retain(|item| item.url != url);
+        self.visits.insert(0, Visit { url, title });
+        self.visits.truncate(500);
+    }
+
     // Old previews stored an empty list even before the user had seen the grid.
     // Do not repopulate a list the user has deliberately emptied after migration.
     pub fn initialize_favorites(&mut self, space_id: &str) {
@@ -254,6 +317,7 @@ impl Workspace {
 
     fn empty() -> Self {
         Self {
+            preferences: Preferences::default(),
             spaces: Vec::new(),
             current: String::new(),
             data: HashMap::new(),
@@ -297,6 +361,7 @@ impl Workspace {
         data.initialize_favorites(&id);
         self.data.insert(id.clone(), data);
         self.spaces.push(Space {
+            color: None,
             id: id.clone(),
             name,
             icon,
@@ -307,6 +372,18 @@ impl Workspace {
         });
         self.current = id.clone();
         id
+    }
+
+    pub fn move_space(&mut self, id: &str, delta: isize) {
+        let Some(index) = self.spaces.iter().position(|s| s.id == id) else {
+            return;
+        };
+        if let Some(to) = index
+            .checked_add_signed(delta)
+            .filter(|i| *i < self.spaces.len())
+        {
+            self.spaces.swap(index, to);
+        }
     }
 
     pub fn update_space(&mut self, id: &str, name: String, icon: SpaceIcon) {
@@ -436,6 +513,7 @@ impl Workspace {
         self.tabs.insert(
             id.clone(),
             Tab {
+                muted: false,
                 page_title: String::new(),
                 id: id.clone(),
                 history: vec![url],
@@ -457,6 +535,12 @@ impl Workspace {
         }
         self.activate(&id, split);
         id
+    }
+
+    pub fn discard_attachment_tab(&mut self, id: &str) {
+        self.current_space_mut().today.retain(|t| t != id);
+        self.tabs.remove(id);
+        self.repair_selection(None);
     }
 
     fn repair_selection(&mut self, preferred: Option<String>) {

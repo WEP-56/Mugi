@@ -263,16 +263,27 @@ pub fn parse_address(text: &str) -> Option<String> {
     let has_protocol = lower.starts_with("http://") || lower.starts_with("https://");
     if !has_protocol {
         let head = input.split(['/', ':', '?', '#']).next().unwrap_or("");
-        let is_localhost = head.eq_ignore_ascii_case("localhost");
+        let is_localhost = head.eq_ignore_ascii_case("localhost")
+            || head.to_ascii_lowercase().ends_with(".localhost");
         let has_dot = head.contains('.') && !head.starts_with('.') && !head.ends_with('.');
-        if !is_localhost && !has_dot {
+        if !is_localhost && !has_dot && !input.starts_with('[') {
             return None;
         }
     }
     let candidate = if has_protocol {
         input.to_string()
     } else {
-        format!("https://{input}")
+        let probe = Url::parse(&format!("http://{input}")).ok()?;
+        let local = match probe.host()? {
+            url::Host::Ipv4(ip) => ip.is_loopback() || ip.is_private(),
+            url::Host::Ipv6(ip) => ip.is_loopback(),
+            url::Host::Domain(name) => name == "localhost" || name.ends_with(".localhost"),
+        };
+        if local {
+            format!("http://{input}")
+        } else {
+            format!("https://{input}")
+        }
     };
     let parsed = Url::parse(&candidate).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -303,4 +314,59 @@ pub fn matching_sites(value: &str) -> Vec<Site> {
             haystack.contains(&query)
         })
         .collect()
+}
+
+// Ternlet url_suggest::dedupe_key (MIT, 3ca7e96). Preserve distinct paths.
+pub fn suggestion_key(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, s)| s);
+    let split = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let host = rest[..split].to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host);
+    let path = &rest[split..];
+    format!("{host}{}", if path == "/" { "" } else { path })
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+    #[test]
+    fn addresses_and_keywords() {
+        for (input, expected) in [
+            ("localhost:8080", "http://localhost:8080/"),
+            ("127.0.0.1:8000/A", "http://127.0.0.1:8000/A"),
+            ("[::1]:1234", "http://[::1]:1234/"),
+            ("https://localhost", "https://localhost/"),
+            (" Example.com/A ", "https://example.com/A"),
+        ] {
+            assert_eq!(parse_address(input).as_deref(), Some(expected));
+        }
+        for s in [
+            "搜索 关键词",
+            "https://a:b@example.org",
+            "javascript:alert(1)",
+            "example.com:99999",
+        ] {
+            assert!(parse_address(s).is_none());
+        }
+        assert_eq!(
+            Url::parse(&search_url("中文 & #"))
+                .unwrap()
+                .query_pairs()
+                .next()
+                .unwrap()
+                .1,
+            "中文 & #"
+        );
+    }
+    #[test]
+    fn distinct_paths() {
+        assert_eq!(
+            suggestion_key("https://www.EXAMPLE.org/"),
+            suggestion_key("http://example.org")
+        );
+        assert_ne!(
+            suggestion_key("https://example.org/A"),
+            suggestion_key("https://example.org/a")
+        );
+    }
 }

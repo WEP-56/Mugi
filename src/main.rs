@@ -1,3 +1,5 @@
+mod activity;
+mod activity_ui;
 mod address_input;
 mod assets;
 mod browser;
@@ -5,13 +7,19 @@ mod closing;
 mod components;
 mod corners;
 mod drag;
+mod favicons;
+mod migration;
+mod motion;
 mod ole;
 mod pages;
 mod panels;
+mod recovery;
 mod session;
+mod setup;
 mod sidebar;
 mod sites;
 mod storage;
+mod system_browser;
 mod theme;
 mod toolbar;
 mod webview;
@@ -49,6 +57,7 @@ use workspace::{Placement, SpaceIcon, ToolbarMode, Workspace};
 actions!(
     mugi,
     [
+        OpenSettings,
         Dismiss,
         ToggleSidebar,
         ToggleToolbarMode,
@@ -61,6 +70,9 @@ actions!(
         CopyCurrentUrl,
         ToggleSplit,
         OpenArchive,
+        OpenDownloads,
+        FindPage,
+        BrowserFullscreen,
         RenameActive,
         ReloadActive,
         ZoomIn,
@@ -97,6 +109,8 @@ actions!(
 
 pub const SHORTCUTS: &[(&str, &str)] = &[
     ("打开命令栏", "Ctrl K"),
+    ("下载管理", "Ctrl J"),
+    ("浏览器全屏", "F11"),
     ("新建标签页", "Ctrl T"),
     ("编辑网址", "Alt D"),
     ("显示或隐藏侧边栏", "Ctrl S"),
@@ -118,6 +132,7 @@ pub enum MenuKind {
     Tab,
     Folder,
     Space,
+    Spaces,
     Move,
     Back,
     Forward,
@@ -165,6 +180,9 @@ pub enum Panel {
         parent_id: String,
     },
     Archive,
+    Activity(bool),
+    Settings,
+    Find,
     SpaceEditor {
         id: Option<String>,
     },
@@ -175,13 +193,67 @@ pub enum Panel {
 
 #[derive(Debug, Clone)]
 pub struct Notice {
+    seq: u64,
     pub text: String,
     pub undo_snapshot: Option<Workspace>,
 }
 
+#[derive(Default)]
+struct SpaceView {
+    sidebar: ScrollHandle,
+    archive: ScrollHandle,
+    undo: Option<Notice>,
+}
+
+impl SpaceView {
+    fn activate(
+        self,
+        sidebar: &mut ScrollHandle,
+        archive: &mut ScrollHandle,
+        notice: &mut Option<Notice>,
+    ) -> Self {
+        Self {
+            sidebar: std::mem::replace(sidebar, self.sidebar),
+            archive: std::mem::replace(archive, self.archive),
+            undo: std::mem::replace(notice, self.undo).filter(|n| n.undo_snapshot.is_some()),
+        }
+    }
+}
+
+#[test]
+fn space_scroll_and_undo_round_trip() {
+    let mut sidebar = ScrollHandle::new();
+    let mut archive = ScrollHandle::new();
+    sidebar.set_offset(gpui::point(px(0.), px(-137.)));
+    archive.set_offset(gpui::point(px(0.), px(-24.)));
+    let mut notice = Some(Notice {
+        seq: 1,
+        text: "A".into(),
+        undo_snapshot: Some(Workspace::initial()),
+    });
+    let a = SpaceView::default().activate(&mut sidebar, &mut archive, &mut notice);
+    assert!(notice.is_none());
+    assert_eq!(sidebar.offset().y, px(0.));
+    notice = Some(Notice {
+        seq: 2,
+        text: "B".into(),
+        undo_snapshot: None,
+    });
+    let b = a.activate(&mut sidebar, &mut archive, &mut notice);
+    assert!(b.undo.is_none());
+    assert_eq!(notice.unwrap().text, "A");
+    assert_eq!(sidebar.offset().y, px(-137.));
+    assert_eq!(archive.offset().y, px(-24.));
+}
+
 pub struct MugiApp {
+    setup: setup::Setup,
+    activity: activity::Activity,
+    inactive_views: HashMap<String, SpaceView>,
     drag: drag::DragState,
     live: HashMap<String, browser::Page>,
+    startup_errors: std::collections::HashSet<String>,
+    shell_gets: HashMap<String, String>,
     markers: browser::Markers,
     generation: u64,
     closing: bool,
@@ -195,14 +267,14 @@ pub struct MugiApp {
     pub(crate) editing: Option<String>,
     pub(crate) notice: Option<Notice>,
     pub(crate) notice_seq: u64,
+    copied: Option<(String, gpui::Task<()>)>,
     pub(crate) sidebar_open: bool,
     pub(crate) peek: bool,
     pub(crate) saved_sidebar_width: Option<f32>,
     pub(crate) split_ratio: f32,
     pub(crate) resizing: Option<ResizeDrag>,
-    pub(crate) caption_corner_hovered: bool,
+    motion: motion::Motion,
     pub(crate) last_viewport: Size<Pixels>,
-    pub(crate) reload_count: u64,
     // Page-level interactive state
     pub(crate) forma_last_project: usize,
     pub(crate) collection_query: String,
@@ -210,6 +282,7 @@ pub struct MugiApp {
     // Scroll handles
     pub(crate) sidebar_scroll: ScrollHandle,
     pub(crate) command_scroll: ScrollHandle,
+    space_scroll: ScrollHandle,
     pub(crate) archive_scroll: ScrollHandle,
     pub(crate) page_scrolls: HashMap<String, ScrollHandle>,
     // Shared text inputs (IME-enabled)
@@ -224,10 +297,12 @@ pub struct MugiApp {
     pub(crate) archive_search_input: Entity<TextInput>,
     pub(crate) space_name_input: Entity<TextInput>,
     pub(crate) space_icon_draft: SpaceIcon,
+    space_color_draft: Option<u32>,
     pub(crate) collection_search_input: Entity<TextInput>,
     pub(crate) notion_note_input: Entity<TextInput>,
     pub(crate) chat_input: Entity<TextInput>,
     pub(crate) google_search_input: Entity<TextInput>,
+    pub(crate) find_input: Entity<TextInput>,
 }
 
 fn hwnd(window: &Window) -> Result<HWND> {
@@ -282,7 +357,11 @@ impl MugiApp {
         }
     }
 
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        launches: async_channel::Receiver<String>,
+    ) -> Self {
         install_window_icon(window);
         if let Ok(parent) = hwnd(window) {
             info!(
@@ -300,13 +379,71 @@ impl MugiApp {
         })
         .detach();
 
-        let (store, workspace) = match storage::root().and_then(storage::Store::open) {
+        let (store, mut workspace) = match storage::root().and_then(storage::Store::open) {
             Ok((db, w)) => (Some(db), w),
             Err(error) => {
                 tracing::error!(%error,"cannot open session");
                 (None, Workspace::initial())
             }
         };
+        if workspace.preferences.start_empty {
+            let space = workspace.current_space_mut();
+            space.active.clear();
+            space.split = None;
+        }
+        cx.observe_window_activation(window, |this, w, cx| {
+            if w.is_window_active() {
+                let current = system_browser::current();
+                if this.default_visible() && current == "Mugi" && this.setup.default != "Mugi" {
+                    this.setup.celebrate();
+                }
+                this.setup.default = current;
+                cx.notify();
+            }
+        })
+        .detach();
+        cx.spawn_in(window, async move |weak, cx| {
+            while let Ok(url) = launches.recv().await {
+                if weak
+                    .update_in(cx, |this, w, cx| {
+                        w.activate_window();
+                        if !url.is_empty() {
+                            this.go(&url, CommandMode::New, None, None, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        if let Some(db) = &store {
+            let jobs = db.icon_backfill_jobs(&workspace);
+            cx.spawn(async move |weak, cx| {
+                for (id, path, hosts) in jobs {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async move { favicons::backfill(hosts, &path) })
+                        .await;
+                    if let Ok(found) = result {
+                        if weak
+                            .update(cx, |this, cx| {
+                                if let Some(data) = this.workspace.data.get_mut(&id) {
+                                    if data.icons.merge_missing(found) {
+                                        cx.notify();
+                                    }
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            })
+            .detach();
+        }
         let (status, rx) = async_channel::unbounded();
         let writer = store.and_then(|mut db| {
             session::Worker::start(move |w| db.save(w), status)
@@ -391,6 +528,8 @@ impl MugiApp {
         });
         let google_search_input =
             cx.new(|cx| TextInput::new("搜索", InputStyle::page_search(&theme, 40.0, 15.0), cx));
+        let find_input =
+            cx.new(|cx| TextInput::new("在页面中查找", InputStyle::search(&theme), cx));
 
         // Subscribe to inline rename input
         cx.subscribe_in(
@@ -433,12 +572,14 @@ impl MugiApp {
                 match ev {
                     InputEvent::Changed(_) => {
                         this.command_index = 0;
+                        this.command_scroll.scroll_to_item(this.command_index);
                         cx.notify();
                     }
                     InputEvent::ArrowDown => {
                         let len = this.command_result_count(mode, folder.as_deref(), &query);
                         if len > 0 {
                             this.command_index = (this.command_index + 1) % len;
+                            this.command_scroll.scroll_to_item(this.command_index);
                             cx.notify();
                         }
                     }
@@ -446,6 +587,7 @@ impl MugiApp {
                         let len = this.command_result_count(mode, folder.as_deref(), &query);
                         if len > 0 {
                             this.command_index = (this.command_index + len - 1) % len;
+                            this.command_scroll.scroll_to_item(this.command_index);
                             cx.notify();
                         }
                     }
@@ -461,6 +603,31 @@ impl MugiApp {
                         }
                     }
                     InputEvent::Blur => {}
+                }
+            },
+        )
+        .detach();
+
+        cx.subscribe_in(
+            &find_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| {
+                let query = this.find_input.read(cx).value().to_string();
+                match ev {
+                    InputEvent::Changed(_) | InputEvent::Submit(_) => {
+                        if let Some(host) = this.active_host() {
+                            let _ = host.find_text(&query);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Escape => {
+                        this.close_panel(cx);
+                        window.focus(&this.focus_handle, cx);
+                        if let Some(host) = this.active_host() {
+                            let _ = host.focus();
+                        }
+                    }
+                    _ => {}
                 }
             },
         )
@@ -530,6 +697,10 @@ impl MugiApp {
             |this, _ent, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Changed(_) => cx.notify(),
                 InputEvent::Submit(_) => {
+                    if this.in_setup() {
+                        this.advance_space(window, cx);
+                        return;
+                    }
                     if let Some(Panel::SpaceEditor { id }) = this.panel.clone() {
                         this.save_space_editor(id.as_deref(), cx);
                         window.focus(&this.focus_handle, cx);
@@ -590,6 +761,7 @@ impl MugiApp {
         .detach();
 
         Self {
+            setup: setup::Setup::default(),
             focus_handle,
             workspace,
             writer,
@@ -597,27 +769,32 @@ impl MugiApp {
             pending_save: None,
             drag: Self::init_drop(window, cx),
             live: Default::default(),
+            activity: Default::default(),
+            startup_errors: Default::default(),
+            shell_gets: Default::default(),
             markers: Default::default(),
             generation: 0,
             closing: false,
             displayed_space: String::new(),
+            inactive_views: HashMap::new(),
             panel: None,
             editing: None,
             notice: None,
             notice_seq: 0,
+            copied: None,
             sidebar_open: true,
             peek: false,
             saved_sidebar_width: None,
             split_ratio: 0.5,
             resizing: None,
-            caption_corner_hovered: false,
+            motion: Default::default(),
             last_viewport: window.viewport_size(),
-            reload_count: 0,
             forma_last_project: 0,
             collection_query: String::new(),
             linear_tasks: [true, true, false, false, false],
             sidebar_scroll: ScrollHandle::new(),
             command_scroll: ScrollHandle::new(),
+            space_scroll: ScrollHandle::new(),
             archive_scroll: ScrollHandle::new(),
             page_scrolls: HashMap::new(),
             inline_input,
@@ -631,10 +808,12 @@ impl MugiApp {
             archive_search_input,
             space_name_input,
             space_icon_draft: SpaceIcon::Box,
+            space_color_draft: None,
             collection_search_input,
             notion_note_input,
             chat_input,
             google_search_input,
+            find_input,
         }
     }
 
@@ -683,16 +862,31 @@ impl MugiApp {
         self.notice_seq += 1;
         let seq = self.notice_seq;
         self.notice = Some(Notice {
+            seq,
             text: text.into(),
             undo_snapshot,
         });
         let dur = Duration::from_millis(if has_undo { 4600 } else { 1700 });
         cx.spawn(async move |weak, cx| {
-            cx.background_executor().timer(dur).await;
+            let exit = Duration::from_millis(150);
+            cx.background_executor().timer(dur - exit).await;
             let _ = weak.update(cx, |this, cx| {
-                if this.notice_seq == seq {
+                if this.notice.as_ref().is_some_and(|n| n.seq == seq) {
+                    this.motion.toast_leaving = true;
+                    cx.notify();
+                }
+            });
+            cx.background_executor().timer(exit).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.notice.as_ref().is_some_and(|n| n.seq == seq) {
                     this.notice = None;
                     cx.notify();
+                } else {
+                    for view in this.inactive_views.values_mut() {
+                        if view.undo.as_ref().is_some_and(|n| n.seq == seq) {
+                            view.undo = None;
+                        }
+                    }
                 }
             });
         })
@@ -709,7 +903,11 @@ impl MugiApp {
                 // Undo belongs to this space. Background navigation must survive it.
                 let current = snapshot.current.clone();
                 *self.workspace.current_space_mut() = snapshot.current_space().clone();
-                self.workspace.data.insert(current, (*snapshot).clone());
+                let mut restored = (*snapshot).clone();
+                restored.downloads = std::mem::take(&mut self.workspace.downloads);
+                restored.icons = std::mem::take(&mut self.workspace.icons);
+                restored.visits = std::mem::take(&mut self.workspace.visits);
+                self.workspace.data.insert(current, restored);
                 self.sync_input_themes(cx);
             }
         }
@@ -730,6 +928,17 @@ impl MugiApp {
         id: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        if kind == MenuKind::Spaces {
+            self.space_scroll = ScrollHandle::new();
+            if let Some(index) = self
+                .workspace
+                .spaces
+                .iter()
+                .position(|s| s.id == self.workspace.current)
+            {
+                self.space_scroll.scroll_to_item(index);
+            }
+        }
         if matches!(kind, MenuKind::Back | MenuKind::Forward) {
             if let Some(host) = self.active_host() {
                 let _ = host.read_history();
@@ -768,6 +977,7 @@ impl MugiApp {
             String::new()
         };
         self.command_index = 0;
+        self.command_scroll.scroll_to_item(0);
         self.panel = Some(Panel::Command {
             mode: effective_mode,
             folder,
@@ -807,6 +1017,7 @@ impl MugiApp {
             .as_ref()
             .map(|s| s.name.clone())
             .unwrap_or_default();
+        self.space_color_draft = existing.as_ref().and_then(|s| s.color);
         self.space_icon_draft = existing.as_ref().map(|s| s.icon).unwrap_or(SpaceIcon::Box);
         self.panel = Some(Panel::SpaceEditor {
             id: id.map(ToString::to_string),
@@ -828,6 +1039,10 @@ impl MugiApp {
                 .update_space(sid, name, self.space_icon_draft);
         } else {
             self.workspace.create_space(name, self.space_icon_draft);
+        }
+        let sid = id.unwrap_or(&self.workspace.current);
+        if let Some(space) = self.workspace.spaces.iter_mut().find(|s| s.id == sid) {
+            space.color = self.space_color_draft;
         }
         self.close_panel(cx);
     }
@@ -892,7 +1107,6 @@ impl MugiApp {
         if let Some(id) = item_id {
             self.workspace
                 .update_bookmark_item(id, final_title, resolved, &parent_id);
-            self.show_notice("已保存收藏", None, cx);
         } else {
             if parent_id == "bm-favorites" && self.workspace.favorites.len() >= 8 {
                 self.show_notice("高频收藏最多保留 8 个", None, cx);
@@ -900,12 +1114,6 @@ impl MugiApp {
             }
             self.workspace
                 .add_bookmark_item(final_title, resolved, &parent_id);
-            let msg = if parent_id == "bm-favorites" {
-                "已加入高频收藏"
-            } else {
-                "已加入收藏夹"
-            };
-            self.show_notice(msg, None, cx);
         }
         self.close_panel(cx);
     }
@@ -995,6 +1203,7 @@ impl MugiApp {
 
     pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.panel = None;
+        self.motion.drag_drawer = false;
         if self.metrics().narrow {
             self.peek = !self.peek;
         } else {
@@ -1014,12 +1223,7 @@ impl MugiApp {
         if next == ToolbarMode::Sidebar && !self.metrics().narrow && !self.sidebar_open {
             self.sidebar_open = true;
         }
-        let msg = if next == ToolbarMode::Sidebar {
-            "工具栏已移至左侧栏"
-        } else {
-            "工具栏已移至顶部"
-        };
-        self.show_notice(msg, None, cx);
+        cx.notify();
     }
 
     pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
@@ -1059,24 +1263,17 @@ impl MugiApp {
         name: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        if mode == CommandMode::Address {
-            if let Some(active_id) = self.workspace.active_tab().map(|t| t.id.clone()) {
-                self.navigate_tab(&active_id, url, cx);
-            } else {
-                self.workspace.open_tab(
-                    url.to_string(),
-                    folder.unwrap_or("today"),
-                    false,
-                    name.map(ToString::to_string),
-                );
-            }
+        let active = self.workspace.active_tab().map(|t| t.id.clone());
+        if let (CommandMode::Address, Some(active_id)) = (mode, active) {
+            self.navigate_tab(&active_id, url, cx);
         } else {
-            self.workspace.open_tab(
-                url.to_string(),
+            let id = self.workspace.open_tab(
+                url.to_owned(),
                 folder.unwrap_or("today"),
                 mode == CommandMode::Split,
                 name.map(ToString::to_string),
             );
+            self.shell_gets.insert(id, url.to_owned());
         }
         self.panel = None;
         self.peek = false;
@@ -1132,7 +1329,7 @@ impl MugiApp {
             if let Some(host) = self.active_host() {
                 let _ = host.reload();
             }
-            self.reload_count += 1;
+            self.motion.refresh();
             cx.notify();
         }
     }
@@ -1172,19 +1369,9 @@ impl MugiApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dest_name = to
-            .space_id
-            .as_deref()
-            .filter(|sid| *sid != self.workspace.current)
-            .and_then(|sid| self.workspace.space_by_id(sid))
-            .map(|s| s.name.clone());
         self.workspace.move_item(id, to);
         self.panel = None;
-        if let Some(name) = dest_name {
-            self.show_notice(format!("已移至{name}"), None, cx);
-        } else {
-            cx.notify();
-        }
+        cx.notify();
     }
 
     pub(crate) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1208,6 +1395,9 @@ impl MugiApp {
     }
 
     pub(crate) fn switch_space(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.drag.pointer.is_some() || cx.has_active_drag() {
+            return;
+        }
         if self.workspace.spaces.iter().any(|s| s.id == id) {
             self.workspace.current = id.to_string();
         }
@@ -1232,22 +1422,25 @@ impl MugiApp {
         self.switch_space(&next_id, cx);
     }
 
-    pub(crate) fn copy_text(
-        &mut self,
-        value: &str,
-        label: &str,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn copy_text(&mut self, value: &str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
-        self.show_notice(label, None, cx);
+        let reset = cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1200))
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            });
+        });
+        self.copied = Some((value.to_string(), reset));
+        cx.notify();
     }
 
     // Action handlers
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
         if cx.stop_active_drag(window) {
-            self.drag.landing = None;
-            self.drag.pointer = None;
+            self.drag.clear();
             cx.notify();
             return;
         }
@@ -1258,6 +1451,8 @@ impl MugiApp {
             self.editing = None;
             window.focus(&self.focus_handle, cx);
             cx.notify();
+        } else if self.activity.fullscreen.active() {
+            self.exit_fullscreen(window, cx);
         } else if self.peek {
             self.peek = false;
             cx.notify();
@@ -1302,6 +1497,16 @@ impl MugiApp {
         self.open_command(CommandMode::Address, None, window, cx);
     }
 
+    fn on_find_page(&mut self, _: &FindPage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() {
+            return;
+        }
+        self.panel = Some(Panel::Find);
+        self.find_input
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
     fn on_bookmark_current(
         &mut self,
         _: &BookmarkCurrent,
@@ -1334,10 +1539,15 @@ impl MugiApp {
         }
     }
 
-    fn on_copy_current(&mut self, _: &CopyCurrentUrl, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_copy_current(
+        &mut self,
+        _: &CopyCurrentUrl,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.panel.is_none() && self.editing.is_none() {
             if let Some(url) = self.workspace.active_tab().map(|t| t.url().to_string()) {
-                self.copy_text(&url, "链接已复制", window, cx);
+                self.copy_text(&url, cx);
             }
         }
     }
@@ -1446,32 +1656,25 @@ impl MugiApp {
                 return;
             }
             Some(ResizeDrag::Split) => {
-                let pages_left = m.rail;
-                let pages_w = (m.width - m.rail - m.edge).max(200.0);
-                let rel = (f32::from(ev.position.x) - pages_left) / pages_w;
+                let rel = if m.narrow {
+                    let top = m.bar.max(m.page_top());
+                    (f32::from(ev.position.y) - top - m.edge * 0.5)
+                        / (m.height - top - 2. * m.edge).max(1.)
+                } else {
+                    (f32::from(ev.position.x) - m.rail - m.edge * 0.5)
+                        / (m.width - m.rail - 2. * m.edge).max(1.)
+                };
                 self.split_ratio = rel.clamp(0.30, 0.70);
                 cx.notify();
                 return;
             }
             None => {}
         }
-        // Auto-hide desktop peek drawer when pointer leaves to the right
-        if !m.narrow
-            && !self.sidebar_open
-            && self.peek
-            && self.panel.is_none()
-            && self.editing.is_none()
-            && ev.pressed_button.is_none()
-            && f32::from(ev.position.x) > m.side_size + 24.0
-        {
-            self.peek = false;
-            cx.notify();
-        }
     }
 
     fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.drag.pointer.take().is_some() {
-            self.drag.landing = None;
+        if self.drag.pointer.is_some() && !cx.has_active_drag() {
+            self.drag.clear();
             cx.notify();
         }
         if self.resizing.is_some() {
@@ -1489,9 +1692,20 @@ impl Focusable for MugiApp {
 
 impl Render for MugiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.displayed_space != self.workspace.current {
-            self.drag.landing = None;
-            self.drag.pointer = None;
+        self.last_viewport = window.viewport_size();
+        let curtain = self.curtain(window, cx);
+        if self.in_setup() {
+            self.drag.layout.borrow_mut().blocked = true;
+            self.drag.clear();
+            return self
+                .welcome(window, cx)
+                .children(curtain)
+                .into_any_element();
+        }
+        let switched = self.displayed_space != self.workspace.current;
+        if switched {
+            self.copied = None;
+            self.drag.clear();
             cx.stop_active_drag(window);
             for input in [
                 &self.command_input,
@@ -1503,13 +1717,22 @@ impl Render for MugiApp {
             ] {
                 input.update(cx, |field, cx| field.clear(window, cx));
             }
-            self.displayed_space = self.workspace.current.clone();
-            self.notice = None;
+            let next = self
+                .inactive_views
+                .remove(&self.workspace.current)
+                .unwrap_or_default();
+            let previous = next.activate(
+                &mut self.sidebar_scroll,
+                &mut self.archive_scroll,
+                &mut self.notice,
+            );
+            let old = std::mem::replace(&mut self.displayed_space, self.workspace.current.clone());
+            self.inactive_views.insert(old, previous);
+            self.inactive_views
+                .retain(|id, _| self.workspace.data.contains_key(id));
             self.panel = None;
             self.peek = false;
             self.editing = None;
-            self.sidebar_scroll = ScrollHandle::new();
-            self.archive_scroll = ScrollHandle::new();
             self.command_scroll = ScrollHandle::new();
             self.command_index = 0;
             self.bm_error = None;
@@ -1521,13 +1744,17 @@ impl Render for MugiApp {
             layout.space = self.workspace.current.clone();
             layout.scale = window.scale_factor();
             layout.rows.clear();
-            layout.blocked = self.panel.is_some() || self.editing.is_some();
+            layout.blocked =
+                self.panel.is_some() || self.editing.is_some() || self.activity.fullscreen.active();
+            layout.favorites_full = self.workspace.favorites.len() >= 8;
+            layout.compact = self.metrics().narrow && !self.peek;
         }
+        self.sync_fullscreen(window, cx);
         self.prepare_pages();
         self.last_viewport = window.viewport_size();
         let theme = Theme::for_mode(self.workspace.theme);
         let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
-        let m = LayoutMetrics::compute(
+        let mut m = LayoutMetrics::compute(
             f32::from(self.last_viewport.width),
             f32::from(self.last_viewport.height),
             sidebar_toolbar,
@@ -1535,16 +1762,17 @@ impl Render for MugiApp {
             self.saved_sidebar_width,
         );
 
-        let drawer = (m.narrow || !self.sidebar_open) && self.peek;
-        let desktop_hidden = !m.narrow && !self.sidebar_open && !self.peek;
+        let full = self.activity.fullscreen.active();
+        self.update_motion(&mut m, switched, window, cx);
+        let drawer = !full && self.peek;
 
-        let top_bar = if !sidebar_toolbar {
+        let top_bar = if !full && !sidebar_toolbar {
             Some(self.render_toolbar(&theme, &m, window, cx))
         } else {
             None
         };
         let pages_area = self.render_pages_area(&theme, &m, window, cx);
-        let corner_captions = if sidebar_toolbar {
+        let corner_captions = if !full && sidebar_toolbar {
             Some(self.render_toolbar(&theme, &m, window, cx))
         } else {
             None
@@ -1563,19 +1791,13 @@ impl Render for MugiApp {
             .id("mugi-window")
             .on_drag_move(
                 cx.listener(|this, e: &gpui::DragMoveEvent<drag::Item>, _, cx| {
-                    this.track_drag(e.event.position, cx);
+                    let item = e.drag(cx).clone();
+                    this.track_drag(e.event.position, Some(&item), cx);
                 }),
             )
-            .on_drop(cx.listener(|this, item: &drag::Item, window, cx| {
-                let landing = this.drag.layout.borrow().target(window.mouse_position());
-                this.drag.landing = None;
-                this.drag.pointer = None;
-                if let Some(landing) = landing {
-                    this.receive_drop(Some(item), None, landing, cx);
-                }
-                cx.notify();
-            }))
+            .on_drop(cx.listener(Self::drop_internal))
             .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.settings(w, cx)))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_toolbar))
@@ -1588,6 +1810,11 @@ impl Render for MugiApp {
             .on_action(cx.listener(Self::on_copy_current))
             .on_action(cx.listener(Self::on_toggle_split))
             .on_action(cx.listener(Self::on_open_archive))
+            .on_action(cx.listener(|this, _: &OpenDownloads, window, cx| {
+                this.open_activity(false, window, cx)
+            }))
+            .on_action(cx.listener(Self::on_find_page))
+            .on_action(cx.listener(|this, _: &BrowserFullscreen, window, cx| this.f11(window, cx)))
             .on_action(cx.listener(Self::on_rename_active))
             .on_action(cx.listener(Self::on_reload_active))
             .on_action(cx.listener(|this, _: &ZoomIn, _, _| {
@@ -1635,7 +1862,7 @@ impl Render for MugiApp {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .when_some(top_bar, |d, el| d.child(el))
-            .when(sidebar_toolbar, |d| {
+            .when(sidebar_toolbar && !full, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1667,24 +1894,7 @@ impl Render for MugiApp {
                         ),
                 )
             })
-            .child(sidebar_el)
-            .when(desktop_hidden, |d| {
-                d.child(
-                    div()
-                        .id("reveal-strip")
-                        .absolute()
-                        .left_0()
-                        .top(px(m.bar))
-                        .bottom_0()
-                        .w(px(m.edge))
-                        .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
-                            if *hovered && !this.peek {
-                                this.peek = true;
-                                cx.notify();
-                            }
-                        })),
-                )
-            })
+            .when(!full, |d| d.child(sidebar_el))
             .children(self.landing_line())
             .children(overlays)
             .when(self.writer.is_none() || self.save_failed, |d| {
@@ -1696,6 +1906,8 @@ impl Render for MugiApp {
                         .child("无法保存空间，请检查磁盘空间和目录权限"),
                 )
             })
+            .children(curtain)
+            .into_any_element()
     }
 }
 
@@ -1709,11 +1921,20 @@ fn main() {
         std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
     }
 
+    let launches = match system_browser::launches() {
+        Ok(Some(rx)) => rx,
+        Ok(None) => return,
+        Err(e) => {
+            tracing::error!(%e);
+            return;
+        }
+    };
     gpui_platform::application()
         .with_assets(assets::MugiAssets)
-        .run(|app: &mut App| {
+        .run(move |app: &mut App| {
             TextInput::bind(app);
             app.bind_keys([
+                KeyBinding::new("ctrl-,", OpenSettings, None),
                 KeyBinding::new("escape", Dismiss, None),
                 KeyBinding::new("ctrl-s", ToggleSidebar, None),
                 KeyBinding::new("ctrl-shift-b", ToggleToolbarMode, None),
@@ -1728,6 +1949,9 @@ fn main() {
                 KeyBinding::new("ctrl-shift-c", CopyCurrentUrl, None),
                 KeyBinding::new("ctrl-shift-=", ToggleSplit, None),
                 KeyBinding::new("ctrl-shift-+", ToggleSplit, None),
+                KeyBinding::new("ctrl-j", OpenDownloads, None),
+                KeyBinding::new("ctrl-f", FindPage, None),
+                KeyBinding::new("f11", BrowserFullscreen, None),
                 KeyBinding::new("ctrl-h", OpenArchive, None),
                 KeyBinding::new("f2", RenameActive, None),
                 KeyBinding::new("ctrl-r", ReloadActive, None),
@@ -1763,7 +1987,15 @@ fn main() {
                 KeyBinding::new("ctrl-9", Tab9, None),
             ]);
 
-            let bounds = Bounds::centered(None, size(px(1260.0), px(800.0)), app);
+            let bounds = Bounds::centered(
+                None,
+                if storage::needs_setup() {
+                    size(px(820.), px(540.))
+                } else {
+                    size(px(1260.0), px(800.0))
+                },
+                app,
+            );
             app.open_window(
                 WindowOptions {
                     titlebar: Some(TitlebarOptions {
@@ -1775,7 +2007,7 @@ fn main() {
                     window_min_size: Some(size(px(560.0), px(480.0))),
                     ..Default::default()
                 },
-                |window, cx| cx.new(|cx| MugiApp::new(window, cx)),
+                move |window, cx| cx.new(|cx| MugiApp::new(window, cx, launches.clone())),
             )
             .detach_and_log_err(app);
             app.activate(true);

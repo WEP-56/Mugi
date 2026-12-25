@@ -2720,6 +2720,7 @@ dependencies = [
  "embed-resource",
  "gpui",
  "gpui_platform",
+ "image",
  "raw-window-handle",
  "rusqlite",
  "serde",
@@ -2732,6 +2733,7 @@ dependencies = [
  "webview2-com",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "winreg",
 ]
 
 [[package]]

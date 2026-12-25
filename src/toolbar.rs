@@ -21,6 +21,89 @@ pub(crate) fn drag_spacer() -> gpui::Div {
 }
 
 impl MugiApp {
+    pub(crate) fn split_button(
+        &self,
+        sidebar: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (id, size, icon_size) = if sidebar {
+            ("side-split-btn", 28., 16.5)
+        } else {
+            ("top-split-view", 32., 18.5)
+        };
+        let active = self.workspace.active_tab();
+        let split = self.workspace.current_space().split.is_some();
+        let offered = self.motion.split_offered();
+        let over = offered && self.drag.over_split_button();
+        let accent = gpui::rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc });
+        let color = if over {
+            gpui::rgb(0xffffff).into()
+        } else if offered {
+            accent.into()
+        } else if split {
+            theme.ink
+        } else {
+            theme.muted
+        };
+        let mut btn = tool_button(
+            id,
+            size,
+            7.,
+            color,
+            theme.ink,
+            theme.hover,
+            split || offered,
+            active.is_none(),
+        )
+        .relative()
+        .border_1()
+        .border_color(theme.ink.opacity(0.))
+        .child(ui_icon("icons/ui/columns-2.svg", icon_size, color));
+        if let Some(tab) = active {
+            btn = btn
+                .child(self.drop_zone(crate::drag::Zone::SplitButton(tab.id.clone())))
+                .on_click(cx.listener(|this, _: &ClickEvent, w, cx| this.toggle_split_view(w, cx)));
+        }
+        if offered {
+            let tint: gpui::Hsla = accent.into();
+            btn = btn
+                .bg(if over {
+                    gpui::rgb(0x315bc2).into()
+                } else {
+                    tint.opacity(0.16)
+                })
+                .border_color(tint.opacity(0.85))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-4. - self.motion.split_lift))
+                        .right(px(-4.))
+                        .size(px(14.))
+                        .rounded_full()
+                        .bg(gpui::rgb(if over { 0x148356 } else { 0xffc858 }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(over, |d| {
+                            d.child(ui_icon(
+                                "icons/ui/check.svg",
+                                10.,
+                                gpui::rgb(0xffffff).into(),
+                            ))
+                        })
+                        .when(!over, |d| {
+                            d.text_size(px(11.))
+                                .line_height(px(14.))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(gpui::rgb(0x322100))
+                                .child("!")
+                        }),
+                );
+        }
+        btn
+    }
+
     pub(crate) fn render_toolbar(
         &mut self,
         theme: &Theme,
@@ -42,7 +125,6 @@ impl MugiApp {
         let show_mugi_name = !m.narrow && self.sidebar_open;
         let active = self.workspace.active_tab().cloned();
         let active_id = active.as_ref().map(|t| t.id.clone());
-        let split_on = self.workspace.current_space().split.is_some();
 
         let bar_start_w = if m.compact_440 {
             78.0
@@ -163,6 +245,7 @@ impl MugiApp {
                             .gap(px(end_gap))
                             .mr(px(end_mr))
                             .when(!m.narrow, |d| d.child(drag_spacer()))
+                            .when(!m.compact_980, |d| d.child(self.activity_button(theme, cx)))
                             .when(!m.compact_440, |d| {
                                 let hover_bg = theme.hover;
                                 let ink = theme.ink;
@@ -186,31 +269,7 @@ impl MugiApp {
                                     )),
                                 )
                             })
-                            .child({
-                                let color = if split_on { theme.ink } else { theme.muted };
-                                let btn = tool_button(
-                                    "top-split-view",
-                                    32.0,
-                                    7.0,
-                                    color,
-                                    theme.ink,
-                                    theme.hover,
-                                    split_on,
-                                    active.is_none(),
-                                )
-                                .child(ui_icon(
-                                    "icons/ui/columns-2.svg",
-                                    18.5,
-                                    color,
-                                ));
-                                if active.is_some() {
-                                    btn.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.toggle_split_view(window, cx);
-                                    }))
-                                } else {
-                                    btn
-                                }
-                            })
+                            .child(self.split_button(false, theme, cx))
                             .child({
                                 let active_id_for_menu = active_id.clone();
                                 let muted = theme.muted;
@@ -269,6 +328,7 @@ impl MugiApp {
             .items_center()
             .justify_center()
             .cursor_pointer()
+            .active(|s| s.opacity(0.75))
             .text_color(ink)
             .when(pressed, |d| d.bg(hover_bg))
             .hover(move |s| s.bg(hover_bg))
@@ -298,7 +358,7 @@ impl MugiApp {
         id: &'static str,
         icon_size: f32,
         btn_size: f32,
-        _expanded: bool,
+        expanded: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -306,7 +366,11 @@ impl MugiApp {
         let ink = theme.ink;
         let hover_bg = theme.hover;
         tool_button(id, btn_size, 7.0, muted, ink, hover_bg, false, false)
-            .child(ui_icon("icons/ui/panel-left.svg", icon_size, muted))
+            .child(ui_icon(
+                "icons/ui/panel-left.svg",
+                icon_size,
+                if expanded { ink } else { muted },
+            ))
             .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
                 this.toggle_sidebar(cx);
             }))
@@ -415,15 +479,22 @@ impl MugiApp {
             false,
             !has_active,
         )
-        .child(ui_icon(
-            if loading {
-                "icons/ui/x.svg"
-            } else {
-                "icons/ui/rotate-cw.svg"
-            },
-            reload_size,
-            muted,
-        ));
+        .child(
+            gpui::svg()
+                .path(if loading {
+                    "icons/ui/x.svg"
+                } else {
+                    "icons/ui/rotate-cw.svg"
+                })
+                .size(px(reload_size))
+                .flex_none()
+                .text_color(muted)
+                .when(!loading, |icon| {
+                    icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
+                        self.motion.refresh_turn(),
+                    )))
+                }),
+        );
         if has_active {
             reload_btn = reload_btn.on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                 if loading {
@@ -461,10 +532,9 @@ impl MugiApp {
             .and_then(|u| self.workspace.find_bookmark_by_url(u))
             .is_some();
         let copied = self
-            .notice
+            .copied
             .as_ref()
-            .map(|n| n.text == "链接已复制")
-            .unwrap_or(false);
+            .is_some_and(|(value, _)| url.as_ref() == Some(value));
 
         let tool_w = if in_sidebar || m.narrow { 26.0 } else { 29.0 };
         let text_size = if in_sidebar {
@@ -513,6 +583,7 @@ impl MugiApp {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.75))
                         .hover(move |s| s.bg(hover_bg))
                         .child(ui_icon("icons/ui/sliders-horizontal.svg", 15.0, muted))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -524,6 +595,14 @@ impl MugiApp {
             .child(
                 div()
                     .id(SharedString::from(format!("{prefix}-addr-text")))
+                    .when_some(
+                        active.filter(|t| crate::drag::link(t.url()).is_some()),
+                        |d, t| {
+                            let mut link = self.drag_item("", &t.title());
+                            link.url = Some(t.url().into());
+                            d.on_drag(link, crate::drag::preview)
+                        },
+                    )
                     .flex_1()
                     .min_w_0()
                     .h(px(28.0))
@@ -533,6 +612,7 @@ impl MugiApp {
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .active(|s| s.opacity(0.75))
                     .text_size(px(text_size))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(text_color)
@@ -560,6 +640,7 @@ impl MugiApp {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.75))
                         .hover(move |s| s.bg(hover_bg))
                         .child(ui_icon(star_path, 15.5, star_color))
                         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -585,16 +666,17 @@ impl MugiApp {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .active(|s| s.opacity(0.75))
                         .hover(move |s| s.bg(hover_bg))
                         .child(ui_icon(icon, 16.0, icon_color))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            this.copy_text(&copy_url, "链接已复制", window, cx);
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.copy_text(&copy_url, cx);
                         })),
                 )
             })
     }
 
-    fn render_caption_buttons(
+    pub(crate) fn render_caption_buttons(
         &self,
         floating: bool,
         m: &LayoutMetrics,
@@ -640,6 +722,7 @@ impl MugiApp {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .active(|s| s.opacity(0.75))
                 .text_color(ink)
                 .group(id)
                 .child(
@@ -734,14 +817,15 @@ impl MugiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hovered = self.caption_corner_hovered;
+        let reveal = self.motion.corner();
         let pad = m.edge + 8.0;
         div()
             .id("caption-corner-zone")
             .absolute()
             .top_0()
             .right_0()
-            .pt(px(pad))
+            .pt(px(pad - 5. * (1. - reveal)))
+            .opacity(reveal)
             .pr(px(pad))
             .pl(px(12.0))
             .pb(px(8.0))
@@ -750,13 +834,7 @@ impl MugiApp {
             .flex()
             .justify_end()
             .items_start()
-            .on_hover(cx.listener(|this, is_hovered: &bool, _w, cx| {
-                if this.caption_corner_hovered != *is_hovered {
-                    this.caption_corner_hovered = *is_hovered;
-                    cx.notify();
-                }
-            }))
-            .when(hovered, |d| {
+            .when(reveal > 0., |d| {
                 d.child(self.render_caption_buttons(true, m, theme, window, cx))
             })
     }

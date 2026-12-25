@@ -1,0 +1,1 @@
+Edge, Chrome and Firefox logos from the supplied onboarding demo, via https://github.com/alrra/browser-logos. Trademarks belong to their respective owners.

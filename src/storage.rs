@@ -9,6 +9,8 @@ use std::{collections::HashMap, fs, path::PathBuf};
 
 #[derive(Serialize, Deserialize)]
 struct Index {
+    #[serde(default)]
+    preferences: crate::workspace::Preferences,
     spaces: Vec<String>,
     current: String,
     theme: ThemeMode,
@@ -16,6 +18,15 @@ struct Index {
     next_seq: u64,
 }
 
+pub fn needs_setup() -> bool {
+    let Ok(dir) = root() else { return false };
+    let path = dir.join("spaces.toml");
+    !path.exists()
+        || fs::read_to_string(path)
+            .ok()
+            .and_then(|s| toml::from_str::<Index>(&s).ok())
+            .is_some_and(|i| i.preferences.onboarding)
+}
 pub fn root() -> Result<PathBuf> {
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA unavailable")?)
@@ -27,6 +38,7 @@ pub fn root() -> Result<PathBuf> {
 pub struct Store {
     root: PathBuf,
     last: HashMap<String, Vec<u8>>,
+    icons: HashMap<String, crate::favicons::SavedIcons>,
     index: String,
 }
 impl Store {
@@ -44,9 +56,11 @@ impl Store {
             root,
             index: String::new(),
             last: HashMap::new(),
+            icons: HashMap::new(),
         };
         if !path.try_exists()? {
-            let w = Workspace::initial();
+            let mut w = Workspace::initial();
+            w.preferences.onboarding = true;
             store.save(&w)?;
             return Ok((store, w));
         }
@@ -57,6 +71,7 @@ impl Store {
             "active space missing"
         );
         let mut w = Workspace {
+            preferences: index.preferences,
             spaces: vec![],
             current: index.current,
             theme: index.theme,
@@ -78,14 +93,35 @@ impl Store {
             );
             w.next_seq = w.next_seq.max(seq);
             w.spaces.push(space);
+            for download in &mut data.downloads {
+                if download.active() {
+                    download.status = crate::activity::Status::Interrupted;
+                }
+            }
             data.initialize_favorites(&id);
+            store.icons.insert(id.clone(), data.icons.read(&db)?);
             w.data.insert(id.clone(), data);
             store.last.insert(id, raw);
         }
         Ok((store, w))
     }
+    pub fn icon_backfill_jobs(&self, w: &Workspace) -> Vec<(String, PathBuf, Vec<String>)> {
+        w.spaces
+            .iter()
+            .filter_map(|space| {
+                let path = self
+                    .path(&space.id)
+                    .ok()?
+                    .with_file_name("webview")
+                    .join("EBWebView/Default/Favicons");
+                let hosts = w.data[&space.id].missing_icons();
+                (!hosts.is_empty()).then(|| (space.id.clone(), path, hosts))
+            })
+            .collect()
+    }
     pub fn save(&mut self, w: &Workspace) -> Result<()> {
         let index = toml::to_string(&Index {
+            preferences: w.preferences.clone(),
             spaces: w.spaces.iter().map(|s| s.id.clone()).collect(),
             current: w.current.clone(),
             theme: w.theme,
@@ -95,14 +131,21 @@ impl Store {
         for space in &w.spaces {
             let id = &space.id;
             let raw = serde_json::to_vec(&(space, &w.data[id], w.next_seq))?;
-            if self.last.get(id) == Some(&raw) {
+            let icons = w.data[id].saved_icons();
+            let empty = crate::favicons::SavedIcons::new();
+            let prior = self.icons.get(id).unwrap_or(&empty);
+            if self.last.get(id) == Some(&raw) && *prior == icons {
                 continue;
             }
             let path = self.path(id)?;
             fs::create_dir_all(path.parent().unwrap())?;
-            let db = Connection::open(path)?;
+            let mut connection = Connection::open(path)?;
+            let db = connection.transaction()?;
             db.execute_batch("CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY CHECK(id=1),body BLOB NOT NULL)")?;
             db.execute("INSERT OR REPLACE INTO session VALUES (1,?1)", [&raw])?;
+            w.data[id].icons.sync(&db, prior, &icons)?;
+            db.commit()?;
+            self.icons.insert(id.clone(), icons);
             self.last.insert(id.clone(), raw);
         }
         if self.index != index {
@@ -111,6 +154,7 @@ impl Store {
             fs::rename(tmp, self.root.join("spaces.toml"))?;
             self.index = index;
         }
+        self.icons.retain(|id, _| w.data.contains_key(id));
         self.last.retain(|id, _| w.data.contains_key(id));
         Ok(())
     }
@@ -155,6 +199,78 @@ mod tests {
     }
 
     #[test]
+    fn icons_follow_bookmarks_across_restarts() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mugi-icons-{}-{}",
+            std::process::id(),
+            crate::workspace::now_ms()
+        ));
+        let (mut store, mut w) = Store::open(root.clone())?;
+        let a = w.current.clone();
+        let png = |size: u32| {
+            let mut data = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+            data.extend(size.to_be_bytes());
+            data.extend(size.to_be_bytes());
+            std::sync::Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, data))
+        };
+        let url = "https://example.org/path";
+        w.remember_icon(url, png(16));
+        w.remember_icon("https://example.org:444/", png(24));
+        let folder = w.create_bookmark_folder("nested".into(), "bm-root");
+        w.add_bookmark_item("A".into(), "https://EXAMPLE.org/other".into(), &folder);
+        let b = w.create_space("B".into(), SpaceIcon::Box);
+        assert!(w.icons.get(url).is_none());
+        w.favorites[0].url = url.into();
+        store.save(&w)?;
+        w.remember_icon(url, png(32));
+        store.save(&w)?;
+        let (mut store, mut w) = Store::open(root.clone())?;
+        assert_eq!(w.data[&b].icons.get(url), Some(png(32)));
+        assert_eq!(w.data[&a].icons.get(url), Some(png(16)));
+        assert!(w.data[&a].icons.get("https://example.org:444/").is_none());
+        w.favorites.clear();
+        store.save(&w)?;
+        let (_, w) = Store::open(root.clone())?;
+        assert!(w.icons.get(url).is_none());
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn restart_interrupts_only_unfinished_downloads() -> Result<()> {
+        use crate::activity::{Download, Status::*};
+        let root = std::env::temp_dir().join(format!(
+            "mugi-downloads-{}-{}",
+            std::process::id(),
+            crate::workspace::now_ms()
+        ));
+        let (mut db, mut w) = Store::open(root.clone())?;
+        let first = w.current.clone();
+        for status in [Running, Paused, Cancelled, Done] {
+            w.downloads.push(Download {
+                id: format!("{status:?}"),
+                status,
+                path: "file.txt".into(),
+                url: "https://example.org/file".into(),
+                bytes: 12,
+                total: 12,
+                started: 1,
+            });
+        }
+        w.create_space("B".into(), SpaceIcon::Box);
+        db.save(&w)?;
+        let (_, mut w) = Store::open(root.clone())?;
+        assert!(w.downloads.is_empty());
+        w.current = first;
+        assert_eq!(
+            w.downloads.iter().map(|d| d.status).collect::<Vec<_>>(),
+            [Interrupted, Interrupted, Cancelled, Done]
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
     fn independent_spaces_survive_restart() -> Result<()> {
         let root = std::env::temp_dir().join(format!(
             "mugi-store-{}-{}",
@@ -166,7 +282,13 @@ mod tests {
         let url = "https://example.org/";
         let tab = w.open_tab(url.into(), "today", false, None);
         w.add_bookmark_item("A".into(), url.into(), "bm-root");
+        w.record_visit(url.into(), "A".into());
         let b = w.create_space("B".into(), SpaceIcon::Box);
+        assert!(w.visits.is_empty());
+        w.record_visit(url.into(), "B".into());
+        w.current_space_mut().color = Some(0x3578dc);
+        w.move_space(&b, -1);
+        w.move_space(&b, -1);
         assert!(w.tabs.is_empty() && w.bookmarks.is_empty());
         w.add_bookmark_item("B".into(), url.into(), "bm-root");
         w.current = a.clone();
@@ -179,16 +301,22 @@ mod tests {
             },
         );
         assert_eq!(w.current_tab_ids(), vec![tab.clone()]);
+        w.tabs.get_mut(&tab).unwrap().muted = true;
         w.close_tabs(&[tab]);
         w.current = b.clone();
         db.save(&w)?;
         let (_, mut w) = Store::open(root.clone())?;
         assert_eq!(w.current, b);
+        assert_eq!(w.spaces[0].id, b);
+        assert_eq!(w.spaces[0].color, Some(0x3578dc));
+        assert_eq!(w.visits[0].title, "B");
         assert_eq!(w.find_bookmark_by_url(url).unwrap().title, "B");
         assert!(w.archive.is_empty());
         w.current = a;
         assert_eq!(w.find_bookmark_by_url(url).unwrap().title, "A");
         assert_eq!(w.archive.len(), 1);
+        assert!(w.archive[0].tab.muted);
+        assert_eq!(w.visits[0].title, "A");
         assert!(db.path("../bad").is_err());
         fs::remove_dir_all(root)?;
         Ok(())

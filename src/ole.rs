@@ -1,5 +1,5 @@
 //! Windows OLE bridge. GPUI registers a files-only target on the top-level
-//! HWND. Replace that target for Ternlet's chrome only. WebView2 owns the
+//! HWND. Replace that target for Mugi's chrome only. WebView2 owns the
 //! page's drop targets. Never invoke GPUI from a COM callback or borrow the
 //! view across DoDragDrop's nested message loop.
 // Adapted from Ternlet, MIT, see docs/LICENSE-ternlet.txt.
@@ -46,10 +46,17 @@ impl Drop for Medium {
 // source offered a file or a URL that failed validation.
 fn read_offer(data: &IDataObject) -> Option<String> {
     let url = unsafe { RegisterClipboardFormatW(CFSTR_INETURLW) } as u16;
-    for id in [CF_HDROP.0, url, CF_UNICODETEXT.0] {
+    let moz = unsafe { RegisterClipboardFormatW(windows::core::w!("text/x-moz-url")) } as u16;
+    let uri = unsafe { RegisterClipboardFormatW(windows::core::w!("text/uri-list")) } as u16;
+    let ansi =
+        unsafe { RegisterClipboardFormatW(windows::core::w!("UniformResourceLocator")) } as u16;
+    for id in [CF_HDROP.0, url, moz, uri, CF_UNICODETEXT.0, ansi] {
         let fmt = format(id);
         if id == 0 || unsafe { data.QueryGetData(&fmt) } != S_OK {
             continue;
+        }
+        if id == CF_HDROP.0 {
+            return None;
         }
         let medium = Medium(unsafe { data.GetData(&fmt) }.ok()?);
         if medium.0.tymed != TYMED_HGLOBAL.0 as u32 {
@@ -59,9 +66,7 @@ fn read_offer(data: &IDataObject) -> Option<String> {
         if handle.is_invalid() {
             return None;
         }
-        if id == CF_HDROP.0 {
-            return None;
-        }
+
         let bytes = unsafe { GlobalSize(handle) };
         if bytes < 2 {
             return None;
@@ -72,16 +77,30 @@ fn read_offer(data: &IDataObject) -> Option<String> {
         }
         // HGLOBAL may be padded. Stop at the first UTF-16 terminator,
         // never scanning beyond the allocation or our input budget.
-        let text = unsafe {
-            let src = std::slice::from_raw_parts(ptr, (bytes / 2).min(MAX_UNITS + 1));
-            let value = src
-                .iter()
-                .position(|v| *v == 0)
-                .and_then(|len| String::from_utf16(&src[..len]).ok());
+        let value = unsafe {
+            let src = std::slice::from_raw_parts(ptr.cast::<u8>(), bytes.min((MAX_UNITS + 1) * 2));
+            let value = decode(src, id == uri || id == ansi, id == moz);
             let _ = GlobalUnlock(handle);
             value
         }?;
-        return crate::drag::link(&text);
+        return crate::drag::link(&value);
+    }
+    None
+}
+
+fn decode(bytes: &[u8], utf8: bool, moz: bool) -> Option<String> {
+    if utf8 {
+        let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+        return (end <= MAX_UNITS)
+            .then(|| std::str::from_utf8(&bytes[..end]).ok().map(str::to_owned))?;
+    }
+    let mut units = Vec::new();
+    for pair in bytes.chunks_exact(2).take(MAX_UNITS + 1) {
+        let code = u16::from_le_bytes([pair[0], pair[1]]);
+        if code == 0 || moz && code == 10 {
+            return String::from_utf16(&units).ok();
+        }
+        units.push(code);
     }
     None
 }
@@ -91,7 +110,7 @@ struct Target {
     hwnd: HWND,
     layout: Rc<RefCell<Layout>>,
     tx: Sender<External>,
-    data: RefCell<Option<String>>,
+    data: RefCell<Option<(String, String)>>,
 }
 
 impl Target {
@@ -112,7 +131,10 @@ impl Target {
             }
             let layout = self.layout.try_borrow().ok()?;
             let pos = layout.logical(point.x, point.y);
-            let zone = layout.target(pos)?;
+            if data.0 != layout.space || layout.blocked {
+                return None;
+            }
+            let zone = layout.external_target(pos);
             let operation = if offered.contains(DROPEFFECT_COPY) {
                 DROPEFFECT_COPY
             } else if offered.contains(DROPEFFECT_LINK) {
@@ -121,9 +143,17 @@ impl Target {
                 return None;
             };
             let event = if drop {
-                External::Commit(layout.space.clone(), zone, data.clone())
+                External::Commit(data.0.clone(), zone?, data.1.clone())
             } else {
-                External::Over(zone)
+                self.tx.try_send(External::Over(data.0.clone(), pos)).ok()?;
+                // Keep tracking a valid link over the hidden edge and between rows,
+                // but only advertise a successful drop over an actual destination.
+                if zone.is_some() {
+                    unsafe {
+                        *effect = operation;
+                    }
+                }
+                return Some(());
             };
             self.tx.try_send(event).ok()?;
             unsafe {
@@ -149,7 +179,11 @@ impl IDropTarget_Impl for Target_Impl {
         pt: &POINTL,
         effect: *mut DROPEFFECT,
     ) -> Result<()> {
-        self.data.replace(obj.as_ref().and_then(read_offer));
+        let offer = obj.as_ref().and_then(read_offer).and_then(|url| {
+            let layout = self.layout.try_borrow().ok()?;
+            (!layout.blocked).then(|| (layout.space.clone(), url))
+        });
+        self.data.replace(offer);
         self.process(pt, effect, false);
         Ok(())
     }
@@ -192,4 +226,25 @@ pub(super) fn register(
         let _ = RevokeDragDrop(hwnd);
         RegisterDragDrop(hwnd, &target)
     }
+}
+
+#[test]
+fn native_formats_respect_terminators_and_reject_multiple_links() {
+    let wide = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        decode(&wide("https://example.org/雪\nTitle"), false, true).as_deref(),
+        Some("https://example.org/雪")
+    );
+    assert!(decode(&wide("unterminated"), false, false).is_none());
+    assert_eq!(
+        decode(&wide("https://example.org/\0padding"), false, false).as_deref(),
+        Some("https://example.org/")
+    );
+    let many = decode(b"https://a.test/\r\nhttps://b.test/", true, false).unwrap();
+    assert!(crate::drag::link(&many).is_none());
+    assert!(decode(&[0xff, 0], true, false).is_none());
 }

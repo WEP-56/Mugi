@@ -104,7 +104,11 @@ pub fn tool_button(
         let styled = if pressed { base.bg(hover_bg) } else { base };
         styled
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg).text_color(hover_color))
+            .when(!pressed, |d| {
+                d.child(crate::motion::hover_fill(radius, hover_bg))
+            })
+            .hover(move |s| s.text_color(hover_color))
+            .active(|s| s.opacity(0.68))
     }
 }
 

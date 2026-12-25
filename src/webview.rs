@@ -63,16 +63,25 @@ pub struct Entry {
 #[derive(Clone, Debug)]
 pub enum Event {
     Changed,
+    Favicon(String, Vec<u8>),
+    Playing(bool),
+    LinkDrag(bool),
+    Media(crate::activity::Media),
+    Fullscreen(bool),
+    Download(ICoreWebView2DownloadOperation, String),
     History(History),
     Reveal,
     Focus,
     New(String),
     Key(u32),
     Loading(bool),
+    Visited(String, String),
     Failed,
+    ProcessLost(Option<String>),
 }
 
 struct Inner {
+    recovery: Rc<RefCell<crate::recovery::Recovery>>,
     events: Option<async_channel::Sender<Event>>,
     holes: Vec<[i32; 4]>,
     id: u64,
@@ -92,6 +101,7 @@ struct Inner {
     visible: bool,
     closed: bool,
     pending: String,
+    muted: bool,
     status: String,
 }
 impl Drop for Inner {
@@ -115,6 +125,155 @@ pub struct WebViewHost {
     inner: Rc<RefCell<Inner>>,
 }
 
+// Ternlet webview-host: one environment, independent controllers.
+// STA-local waiters do not keep closed tabs alive.
+type Waiters = Vec<std::rc::Weak<RefCell<Inner>>>;
+thread_local! {
+ static STARTING: RefCell<std::collections::HashMap<PathBuf, Waiters>> = RefCell::default();
+}
+
+// Ternlet 3ca7e96, webview-host/src/lib.rs (MIT, docs/LICENSE-ternlet.txt).
+// Read only the controller's PNG, never fetch an icon across profiles.
+fn favicon_png(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let mut n = 0;
+        unsafe {
+            stream
+                .Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut n))
+                .ok()
+                .ok()?;
+        }
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n as usize]);
+        if bytes.len() > 256 * 1024 {
+            return None;
+        }
+    }
+    crate::favicons::valid_png(&bytes).then_some(bytes)
+}
+
+// Ternlet 3ca7e96 webview-host, sections 10 and fullscreen (MIT).
+fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
+    let mut token = 0;
+    if let Ok(v) = view.cast::<ICoreWebView2_4>() {
+        let downloads = tx.clone();
+        let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            if let Some(args) = args {
+                unsafe {
+                    let op = args.DownloadOperation()?;
+                    let mut raw = PWSTR::null();
+                    args.ResultFilePath(&mut raw)?;
+                    let path = CoTaskMemPWSTR::from(raw).to_string();
+                    if downloads.try_send(Event::Download(op, path)).is_ok() {
+                        args.SetHandled(true)?;
+                    }
+                }
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = v.add_DownloadStarting(&handler, &mut token);
+        }
+    }
+    let fs = tx.clone();
+    let handler = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |view, _| {
+        if let Some(view) = view {
+            let mut active = BOOL(0);
+            unsafe {
+                view.ContainsFullScreenElement(&mut active)?;
+            }
+            let _ = fs.try_send(Event::Fullscreen(active.as_bool()));
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = view.add_ContainsFullScreenElementChanged(&handler, &mut token);
+    }
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            let mut raw = PWSTR::null();
+            if unsafe { args.TryGetWebMessageAsString(&mut raw) }.is_ok() {
+                let text = CoTaskMemPWSTR::from(raw).to_string();
+                if text == "mugi:drag:link" || text == "mugi:drag:end" {
+                    let _ = tx.try_send(Event::LinkDrag(text == "mugi:drag:link"));
+                } else if text.len() < 4096 && text.starts_with("{\"mugiMedia\":true,") {
+                    if let Ok(media) = serde_json::from_str(&text) {
+                        let _ = tx.try_send(Event::Media(media));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }));
+    unsafe {
+        let _ = view.add_WebMessageReceived(&handler, &mut token);
+        let ready =
+            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
+        let _ = view.AddScriptToExecuteOnDocumentCreated(
+            &HSTRING::from(concat!(
+                include_str!("media.js"),
+                "\n",
+                include_str!("link_drag.js")
+            )),
+            &ready,
+        );
+    }
+}
+
+fn observe_tab(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
+    let mut token = 0;
+    if let Ok(audio) = view.cast::<ICoreWebView2_8>() {
+        let events = tx.clone();
+        let handler =
+            IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(view) = sender {
+                    let mut playing = BOOL(0);
+                    unsafe {
+                        view.cast::<ICoreWebView2_8>()?
+                            .IsDocumentPlayingAudio(&mut playing)?;
+                    }
+                    let _ = events.try_send(Event::Playing(playing.as_bool()));
+                }
+                Ok(())
+            }));
+        unsafe {
+            let _ = audio.add_IsDocumentPlayingAudioChanged(&handler, &mut token);
+        }
+    }
+    if let Ok(icons) = view.cast::<ICoreWebView2_15>() {
+        let handler = FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+            let Some(view) = sender else { return Ok(()) };
+            let mut raw = PWSTR::null();
+            unsafe {
+                view.Source(&mut raw)?;
+            }
+            let url = CoTaskMemPWSTR::from(raw).to_string();
+            let events = tx.clone();
+            let get = GetFaviconCompletedHandler::create(Box::new(move |result, stream| {
+                if result.is_ok() {
+                    if let Some(bytes) = stream.as_ref().and_then(favicon_png) {
+                        let _ = events.try_send(Event::Favicon(url.clone(), bytes));
+                    }
+                }
+                Ok(())
+            }));
+            unsafe {
+                let _ = view
+                    .cast::<ICoreWebView2_15>()?
+                    .GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &get);
+            }
+            Ok(())
+        }));
+        unsafe {
+            let _ = icons.add_FaviconChanged(&handler, &mut token);
+        }
+    }
+}
+
 impl WebViewHost {
     /// Create a WebView2 controller and load its first page from a persistent profile.
     pub fn new_at(parent: HWND, profile_dir: PathBuf, url: &str) -> Result<Self> {
@@ -127,38 +286,51 @@ impl WebViewHost {
             .with_context(|| format!("create space profile {profile_dir:?}"))?;
         let profile_dir = std::path::absolute(profile_dir)?;
         let host = Self::container(parent, pending)?;
-        let weak = Rc::downgrade(&host.inner);
+        let first = STARTING.with_borrow_mut(|profiles| {
+            let waiting = profiles.entry(profile_dir.clone()).or_default();
+            waiting.push(Rc::downgrade(&host.inner));
+            waiting.len() == 1
+        });
+        if !first {
+            return Ok(host);
+        }
+        eprintln!("[mugi-web] starting environment");
+        let key = profile_dir.clone();
         let opts = CoreWebView2EnvironmentOptions::default();
-        // Extensions must be enabled at environment creation.
         unsafe {
             opts.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
-            opts.set_are_browser_extensions_enabled(true);
             opts.set_allow_single_sign_on_using_os_primary_account(false);
         }
         let opts: ICoreWebView2EnvironmentOptions = opts.into();
         let dir = HSTRING::from(profile_dir.as_os_str());
         let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
             move |result, environment| {
-                let Some(inner) = weak.upgrade() else {
-                    return Ok(());
-                };
-                match result.and_then(|_| {
+                let waiting = STARTING
+                    .with_borrow_mut(|profiles| profiles.remove(&key))
+                    .unwrap_or_default();
+                let ready = result.and_then(|_| {
                     environment.ok_or_else(|| {
                         windows::core::Error::from(windows::Win32::Foundation::E_POINTER)
                     })
-                }) {
-                    Ok(env) => {
-                        if let Err(err) = Self::begin_controller(&inner, env) {
-                            Self::record_error(&inner, err);
+                });
+                for inner in waiting.into_iter().filter_map(|weak| weak.upgrade()) {
+                    match &ready {
+                        Ok(env) => {
+                            if let Err(err) = Self::begin_controller(&inner, env.clone()) {
+                                Self::record_error(&inner, err);
+                            }
                         }
+                        Err(err) => Self::record_error(&inner, err),
                     }
-                    Err(err) => Self::record_error(&inner, err),
                 }
                 Ok(())
             },
         ));
         unsafe {
             CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &dir, &opts, &handler)
+                .inspect_err(|_| {
+                    STARTING.with_borrow_mut(|profiles| profiles.remove(&profile_dir));
+                })
                 .context("create isolated WebView2 environment")?;
         }
         Ok(host)
@@ -204,6 +376,7 @@ impl WebViewHost {
         );
         Ok(Self {
             inner: Rc::new(RefCell::new(Inner {
+                recovery: Default::default(),
                 id,
                 parent,
                 child,
@@ -223,6 +396,7 @@ impl WebViewHost {
                 visible: true,
                 closed: false,
                 pending,
+                muted: false,
                 status: "Creating WebView2 environment…".into(),
             })),
         })
@@ -325,12 +499,15 @@ impl WebViewHost {
                 })?;
             }
         }
+        let recovery = inner.borrow().recovery.clone();
+        let completed = recovery.clone();
         let weak = Rc::downgrade(inner);
         let mut token = 0;
         unsafe {
             webview.add_NavigationCompleted(
-                &NavigationCompletedEventHandler::create(Box::new(move |_sender, args| {
+                &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
                     if let Some(args) = args {
+                        completed.borrow_mut().committed();
                         let mut success = BOOL(0);
                         let mut error = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                         args.IsSuccess(&mut success)?;
@@ -345,6 +522,15 @@ impl WebViewHost {
                                 if !s.closed {
                                     if let Some(tx) = &s.events {
                                         let _ = tx.try_send(Event::Loading(false));
+                                        if success.as_bool() {
+                                            if let Some(view) = sender {
+                                                if let Ok((url, title)) =
+                                                    Self::read_address_title(&view)
+                                                {
+                                                    let _ = tx.try_send(Event::Visited(url, title));
+                                                }
+                                            }
+                                        }
                                     }
                                     s.status = if success.as_bool() {
                                         "WebView2 loaded".into()
@@ -380,6 +566,11 @@ impl WebViewHost {
 
         // Follow Ternlet's accelerator routing. Do not call into GPUI during a COM callback.
         if let Some(tx) = inner.borrow().events.clone() {
+            observe_tab(&webview, tx.clone());
+            observe_activity(&webview, tx.clone());
+            let starting = recovery.clone();
+            let source = recovery.clone();
+            let content = recovery.clone();
             let start = tx.clone();
             let failure = tx.clone();
             let change = tx.clone();
@@ -388,8 +579,30 @@ impl WebViewHost {
             let focus = tx.clone();
             let new_window = tx.clone();
             unsafe {
+                webview.add_ContentLoading(
+                    &ContentLoadingEventHandler::create(Box::new(move |_, _| {
+                        content.borrow_mut().committed();
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
                 webview.add_NavigationStarting(
-                    &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                    &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                        let mut raw = PWSTR::null();
+                        let mut redirect = BOOL(0);
+                        let uri = if let Some(args) = args {
+                            if args.IsRedirected(&mut redirect).is_ok()
+                                && !redirect.as_bool()
+                                && args.Uri(&mut raw).is_ok()
+                            {
+                                CoTaskMemPWSTR::from(raw).to_string()
+                            } else {
+                                String::new()
+                            }
+                        } else {
+                            String::new()
+                        };
+                        starting.borrow_mut().starting(&uri);
                         let _ = start.try_send(Event::Loading(true));
                         Ok(())
                     })),
@@ -405,7 +618,8 @@ impl WebViewHost {
                                 COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
                                     | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
                             ) {
-                                let _ = failure.try_send(Event::Failed);
+                                let _ = failure
+                                    .try_send(Event::ProcessLost(recovery.borrow_mut().lost()));
                             }
                         }
                         Ok(())
@@ -414,6 +628,7 @@ impl WebViewHost {
                 )?;
                 webview.add_SourceChanged(
                     &SourceChangedEventHandler::create(Box::new(move |_, _| {
+                        source.borrow_mut().committed();
                         let _ = change.try_send(Event::Changed);
                         Ok(())
                     })),
@@ -468,6 +683,15 @@ impl WebViewHost {
                             args.KeyEventKind(&mut kind)?;
                             args.VirtualKey(&mut key)?;
                             if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                                && key == 0x7a
+                                && GetKeyState(VK_CONTROL.0 as i32) >= 0
+                                && GetKeyState(VK_MENU.0 as i32) >= 0
+                            {
+                                args.SetHandled(true)?;
+                                let _ = tx.try_send(Event::Key(key));
+                                return Ok(());
+                            }
+                            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
                                 && GetKeyState(VK_CONTROL.0 as i32) < 0
                                 && GetKeyState(VK_MENU.0 as i32) >= 0
                             {
@@ -479,7 +703,10 @@ impl WebViewHost {
                                     key += 0x100;
                                 } else if !matches!(
                                     key,
-                                    0x4c | 0x54
+                                    0xbc | 0x4a
+                                        | 0x53
+                                        | 0x4c
+                                        | 0x54
                                         | 0x57
                                         | 0x52
                                         | 0x44
@@ -532,6 +759,10 @@ impl WebViewHost {
             "[mugi-web] ready id={id} child={:?} pid={pid}",
             host.child_hwnd().0
         );
+        let muted = inner.borrow().muted;
+        if muted {
+            host.set_muted(true)?;
+        }
         host.load(pending)?;
         Ok(())
     }
@@ -558,6 +789,9 @@ impl WebViewHost {
 
     pub fn address_title(&self) -> Result<(String, String)> {
         let view = self.webview().context("not ready")?;
+        Self::read_address_title(&view)
+    }
+    fn read_address_title(view: &ICoreWebView2) -> Result<(String, String)> {
         unsafe {
             let mut url = PWSTR::null();
             view.Source(&mut url)?;
@@ -796,6 +1030,7 @@ impl WebViewHost {
     }
 
     pub fn jump(&self, id: i64) -> Result<()> {
+        self.inner.borrow().recovery.borrow_mut().committed();
         let view = self.webview().context("not ready")?;
         let params = serde_json::json!({"entryId":id}).to_string();
         unsafe {
@@ -808,7 +1043,53 @@ impl WebViewHost {
         Ok(())
     }
 
+    pub fn media_command(&self, action: &str) -> Result<()> {
+        let script = match action {
+            "toggle" => "window.__mugiPlayback?.('toggle')",
+            "rate" => "window.__mugiPlayback?.('rate')",
+            "back" => "window.__mugiPlayback?.('back')",
+            "ahead" => "window.__mugiPlayback?.('ahead')",
+            "exit" => "document.fullscreenElement && document.exitFullscreen()",
+            _ => bail!("unknown media control"),
+        };
+        self.run_media_script(script)
+    }
+    pub fn media_level(&self, seek: bool, level: f32) -> Result<()> {
+        let action = if seek { "seek" } else { "volume" };
+        anyhow::ensure!(level.is_finite(), "invalid level");
+        self.run_media_script(&format!(
+            "window.__mugiPlayback?.('{action}',{})",
+            level.clamp(0., 1.)
+        ))
+    }
+    fn run_media_script(&self, script: &str) -> Result<()> {
+        let view = self.webview().context("not ready")?;
+        unsafe {
+            view.ExecuteScript(
+                &HSTRING::from(script),
+                &ExecuteScriptCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn set_muted(&self, muted: bool) -> Result<()> {
+        if let Some(view) = self.webview() {
+            let audio = view.cast::<ICoreWebView2_8>()?;
+            unsafe {
+                audio.SetIsMuted(muted)?;
+                let mut actual = BOOL(0);
+                audio.IsMuted(&mut actual)?;
+                anyhow::ensure!(actual.as_bool() == muted, "mute state mismatch");
+            }
+            eprintln!("[mugi-web] muted={muted}");
+        }
+        self.inner.borrow_mut().muted = muted;
+        Ok(())
+    }
+
     pub fn stop(&self) -> Result<()> {
+        self.inner.borrow().recovery.borrow_mut().committed();
         let view = self.webview().context("not ready")?;
         unsafe {
             view.Stop()?;
@@ -901,12 +1182,17 @@ impl WebViewHost {
         Ok(())
     }
 
+    pub fn arm_get(&self, url: &str) {
+        self.inner.borrow().recovery.borrow_mut().request(url);
+    }
     pub fn navigate(&self, url: &str) -> Result<()> {
         let url = url.trim();
         if !(url.starts_with("https://") || url.starts_with("http://") || url == "about:blank") {
             bail!("WebView accepts explicit HTTP(S) URLs");
         }
+        self.arm_get(url);
         self.load(url.to_owned())
+            .inspect_err(|_| self.inner.borrow().recovery.borrow_mut().committed())
     }
 
     pub fn can_go_back(&self) -> Result<bool> {
@@ -924,6 +1210,7 @@ impl WebViewHost {
     }
 
     pub fn go_back(&self) -> Result<()> {
+        self.inner.borrow().recovery.borrow_mut().committed();
         let view = self.webview().context("WebView2 is not ready")?;
         if self.can_go_back()? {
             unsafe {
@@ -934,6 +1221,7 @@ impl WebViewHost {
     }
 
     pub fn go_forward(&self) -> Result<()> {
+        self.inner.borrow().recovery.borrow_mut().committed();
         let view = self.webview().context("WebView2 is not ready")?;
         if self.can_go_forward()? {
             unsafe {
@@ -944,11 +1232,17 @@ impl WebViewHost {
     }
 
     pub fn reload(&self) -> Result<()> {
+        self.inner.borrow().recovery.borrow_mut().committed();
         let view = self.webview().context("WebView2 is not ready")?;
         unsafe {
             view.Reload()?;
         }
         Ok(())
+    }
+
+    pub fn find_text(&self, query: &str) -> Result<()> {
+        let encoded = serde_json::to_string(query)?;
+        self.run_media_script(&format!("window.find({encoded})"))
     }
 
     fn load(&self, target: String) -> Result<()> {

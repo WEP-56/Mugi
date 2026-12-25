@@ -145,6 +145,17 @@ impl MugiApp {
         let bottom = m.edge;
 
         let space = self.workspace.current_space().clone();
+        if self.activity.fullscreen.active() {
+            if let Some(tab) = self.workspace.active_tab().cloned() {
+                if self.live.contains_key(&tab.id) || tab.url().starts_with("http") {
+                    return div()
+                        .id("pages-area")
+                        .absolute()
+                        .inset_0()
+                        .child(self.web_surface(&tab.id, tab.url(), 0., window, cx));
+                }
+            }
+        }
         let split = space.split.clone();
         let active_id = space.active.clone();
         let area_w = (m.width - left - right).max(200.0);
@@ -158,9 +169,7 @@ impl MugiApp {
             .right(px(right))
             .bottom(px(bottom))
             .flex()
-            .when(split.is_some() && m.narrow, |d| {
-                d.flex_col().gap(px(m.edge))
-            });
+            .when(split.is_some() && m.narrow, |d| d.flex_col());
 
         if let Some((first_id, second_id)) = split {
             let pane1_w = if m.narrow {
@@ -174,7 +183,7 @@ impl MugiApp {
                 (area_w - m.edge - pane1_w).max(160.0)
             };
             let pane_h = if m.narrow {
-                ((area_h - m.edge) * 0.5).max(120.0)
+                ((area_h - m.edge) * self.split_ratio).clamp(88., area_h - m.edge - 88.)
             } else {
                 area_h
             };
@@ -197,36 +206,59 @@ impl MugiApp {
                 true,
                 second_focused,
                 pane2_w,
-                pane_h,
+                if m.narrow {
+                    area_h - m.edge - pane_h
+                } else {
+                    pane_h
+                },
                 m,
                 theme,
                 window,
                 cx,
             );
 
+            let hover = theme.hover;
+            let split_resizer = div()
+                .id("split-resizer")
+                .flex_none()
+                .rounded_full()
+                .when(m.narrow, |d| {
+                    d.h(px(m.edge)).w_full().cursor(CursorStyle::ResizeUpDown)
+                })
+                .when(!m.narrow, |d| {
+                    d.w(px(m.edge))
+                        .h_full()
+                        .cursor(CursorStyle::ResizeLeftRight)
+                })
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(hover))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some((a, b)) = &mut this.workspace.current_space_mut().split {
+                            std::mem::swap(a, b);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        if ev.click_count >= 2 {
+                            this.split_ratio = 0.5;
+                            this.resizing = None;
+                        } else {
+                            this.resizing = Some(ResizeDrag::Split);
+                        }
+                        cx.notify();
+                    }),
+                );
             if m.narrow {
                 container = container
                     .child(div().w_full().h(px(pane_h)).flex_none().child(first_well))
+                    .child(split_resizer)
                     .child(div().w_full().flex_1().min_h_0().child(second_well));
             } else {
-                let split_resizer = div()
-                    .id("split-resizer")
-                    .flex_none()
-                    .w(px(m.edge))
-                    .h_full()
-                    .cursor(CursorStyle::ResizeLeftRight)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, ev: &MouseDownEvent, _w, cx| {
-                            if ev.click_count >= 2 {
-                                this.split_ratio = 0.5;
-                                this.resizing = None;
-                            } else {
-                                this.resizing = Some(ResizeDrag::Split);
-                            }
-                            cx.notify();
-                        }),
-                    );
                 container = container
                     .child(div().w(px(pane1_w)).h_full().flex_none().child(first_well))
                     .child(split_resizer)
@@ -832,14 +864,19 @@ impl MugiApp {
                                     .cursor_pointer()
                                     .hover(|s| s.opacity(0.6))
                                     .child("studio@forma.studio")
-                                    .child(ui_icon("icons/ui/copy.svg", 20.0, theme.ink))
-                                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.copy_text(
-                                            "studio@forma.studio",
-                                            "邮箱已复制",
-                                            window,
-                                            cx,
-                                        );
+                                    .child(ui_icon(
+                                        if self.copied.as_ref().is_some_and(|(value, _)| {
+                                            value == "studio@forma.studio"
+                                        }) {
+                                            "icons/ui/check.svg"
+                                        } else {
+                                            "icons/ui/copy.svg"
+                                        },
+                                        20.0,
+                                        theme.ink,
+                                    ))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.copy_text("studio@forma.studio", cx);
                                     })),
                             )
                             .child(

@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::MugiApp;
 use crate::components::{kbd_badge, menu_switch, site_mark, space_mark, tool_button, ui_icon};
-use crate::sites::{SiteIcon, domain, icon_for, parse_address, search_url};
+use crate::sites::{SiteIcon, domain, icon_for, parse_address};
 use crate::theme::{LayoutMetrics, Theme, ThemeMode};
 use crate::workspace::{ALL_SPACE_ICONS, Placement, SpaceIcon, ToolbarMode, relative_time};
 use crate::{BookmarkOpenTarget, CommandMode, MenuKind, Panel, SHORTCUTS};
@@ -18,6 +18,7 @@ type MenuCallback = Rc<dyn Fn(&mut MugiApp, &mut Window, &mut Context<MugiApp>)>
 enum MenuIcon {
     Ui(&'static str),
     Site(SiteIcon),
+    Image(std::sync::Arc<gpui::Image>),
     Space(SpaceIcon),
 }
 
@@ -65,12 +66,48 @@ impl MenuAction {
 fn render_menu_icon(icon: &MenuIcon, color: gpui::Hsla) -> AnyElement {
     match icon {
         MenuIcon::Ui(path) => ui_icon(path, 16.0, color).into_any_element(),
+        MenuIcon::Image(image) => gpui::img(image.clone()).size(px(16.)).into_any_element(),
         MenuIcon::Site(site) => site_mark(*site, 16.0, color).into_any_element(),
         MenuIcon::Space(space) => space_mark(*space, 16.0, color).into_any_element(),
     }
 }
 
 impl MugiApp {
+    fn render_find_panel(
+        &self,
+        theme: &Theme,
+        _m: &LayoutMetrics,
+        _cx: &mut Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id("find-page-panel")
+            .w(px(360.))
+            .p(px(14.))
+            .gap(px(10.))
+            .flex()
+            .flex_col()
+            .rounded(px(12.))
+            .bg(theme.surface)
+            .shadow(theme.shadow())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child("在页面中查找")
+                    .child("Esc 关闭"),
+            )
+            .child(self.find_input.clone())
+            .into_any_element()
+    }
+    fn site_menu_icon(&self, url: &str) -> MenuIcon {
+        self.workspace
+            .icons
+            .get(url)
+            .map(MenuIcon::Image)
+            .unwrap_or_else(|| MenuIcon::Site(icon_for(url)))
+    }
+
     pub(crate) fn render_overlays(
         &mut self,
         theme: &Theme,
@@ -82,10 +119,12 @@ impl MugiApp {
 
         if let Some(panel) = self.panel.clone() {
             let backdrop = match &panel {
-                Panel::Menu { .. } | Panel::Archive => gpui::hsla(0.0, 0.0, 0.0, 0.0),
+                Panel::Menu { .. } | Panel::Archive | Panel::Activity(_) => {
+                    gpui::hsla(0.0, 0.0, 0.0, 0.0)
+                }
                 _ => theme.backdrop,
             };
-            let is_menu = matches!(panel, Panel::Menu { .. });
+            let is_menu = matches!(panel, Panel::Menu { .. } | Panel::Activity(_));
             let is_command = matches!(panel, Panel::Command { .. });
             let is_archive = matches!(panel, Panel::Archive);
 
@@ -99,6 +138,9 @@ impl MugiApp {
                 Panel::BookmarkEditor { item_id, parent_id } => {
                     self.render_bookmark_editor(item_id.as_deref(), &parent_id, theme, m, cx)
                 }
+                Panel::Activity(media) => self.activity_panel(media, theme, m, cx),
+                Panel::Settings => self.settings_popup(theme, window, cx),
+                Panel::Find => self.render_find_panel(theme, m, cx),
                 Panel::Archive => self.render_archive_panel(theme, m, cx),
                 Panel::SpaceEditor { id } => self.render_space_editor(id.as_deref(), theme, m, cx),
                 Panel::Shortcuts => self.render_shortcuts_dialog(theme, m, cx),
@@ -108,6 +150,7 @@ impl MugiApp {
 
             let mut layer = div()
                 .id("panel-overlay-layer")
+                .opacity(0.4 + 0.6 * self.motion.panel())
                 .absolute()
                 .inset_0()
                 .bg(backdrop)
@@ -133,7 +176,7 @@ impl MugiApp {
                     .flex()
                     .justify_center()
                     .items_start()
-                    .pt(px(top_pad))
+                    .pt(px(top_pad - 10. * (1. - self.motion.panel())))
                     .px(px(12.0))
                     .child(content);
             } else if is_archive {
@@ -143,7 +186,7 @@ impl MugiApp {
                     .justify_start()
                     .items_end()
                     .pl(px(12.0))
-                    .pb(px(bottom_pad))
+                    .pb(px(bottom_pad - 8. * (1. - self.motion.panel())))
                     .child(content);
             } else {
                 layer = layer
@@ -166,7 +209,8 @@ impl MugiApp {
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(26.0))
+                .bottom(px(16. + 10. * self.motion.toast()))
+                .opacity(self.motion.toast())
                 .flex()
                 .justify_center()
                 .child(
@@ -225,22 +269,32 @@ impl MugiApp {
     ) -> AnyElement {
         let actions = self.build_menu_actions(kind, point, target_id, m, window);
         let menu_w: f32 = 246.0_f32.min((m.width - 20.0).max(180.0));
-        let est_h: f32 = (actions.len() as f32 * 36.0 + 12.0).min(m.height - 20.0);
+        let picker = kind == MenuKind::Spaces;
+        let max_h = if picker {
+            (m.height - 76.).clamp(84., 372.)
+        } else {
+            (m.height - 20.).max(120.)
+        };
+        let est_h = (actions.len() as f32 * 36. + 12.).min(max_h);
         let left = f32::from(point.x).clamp(10.0, (m.width - menu_w - 10.0).max(10.0));
-        let top = f32::from(point.y).clamp(10.0, (m.height - est_h - 10.0).max(10.0));
+        let top = if picker {
+            (m.height - est_h - 56.).max(10.)
+        } else {
+            f32::from(point.y).clamp(10.0, (m.height - est_h - 10.).max(10.))
+        };
 
         let frame = theme.frame;
         let ink = theme.ink;
         let muted = theme.muted;
 
-        let mut list = div()
+        let popup = div()
             .id("action-menu-popup")
             .child(self.overlay_marker(12., theme.surface))
             .absolute()
             .left(px(left))
-            .top(px(top))
+            .top(px(top - 5. * (1. - self.motion.panel())))
             .w(px(menu_w))
-            .max_h(px((m.height - 20.0).max(120.0)))
+            .max_h(px(max_h))
             .p(px(6.0))
             .rounded(px(12.0))
             .bg(theme.surface)
@@ -251,14 +305,26 @@ impl MugiApp {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
+        let mut rows = Vec::with_capacity(actions.len());
         for (idx, item) in actions.into_iter().enumerate() {
+            let space = if picker {
+                self.workspace.spaces.get(idx)
+            } else {
+                None
+            };
+            let current = space.is_some_and(|s| s.id == self.workspace.current);
+            let color = space
+                .and_then(|s| s.color)
+                .map(|rgb| gpui::rgb(rgb).into())
+                .unwrap_or(ink);
             let run = item.run;
             let next_arrow = item.next;
             let checked = item.checked;
             let key_hint = item.key_hint;
-            list = list.child(
+            rows.push(
                 div()
                     .id(SharedString::from(format!("menu-item-{idx}")))
+                    .active(|s| s.opacity(0.72))
                     .w_full()
                     .h(px(36.0))
                     .px(px(11.0))
@@ -268,9 +334,25 @@ impl MugiApp {
                     .gap(px(11.0))
                     .text_size(px(13.5))
                     .cursor_pointer()
-                    .hover(move |s| s.bg(frame))
-                    .child(render_menu_icon(&item.icon, ink))
+                    .child(crate::motion::hover_fill(7., frame))
+                    .hover(move |s| s.text_color(ink))
+                    .when(picker, |d| d.flex_none())
+                    .when(current, |d| d.bg(frame))
+                    .when_some(space, |d, space| {
+                        let sid = space.id.clone();
+                        d.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                cx.stop_propagation();
+                                this.open_menu(MenuKind::Space, ev.position, Some(sid.clone()), cx);
+                            }),
+                        )
+                    })
+                    .child(render_menu_icon(&item.icon, color))
                     .child(div().flex_1().min_w_0().truncate().child(item.label))
+                    .when(current, |d| {
+                        d.child(ui_icon("icons/ui/check.svg", 16., ink))
+                    })
                     .when_some(key_hint, |d, hint| d.child(kbd_badge(hint, muted)))
                     .when(next_arrow, |d| {
                         d.child(ui_icon("icons/ui/chevron-right.svg", 15.0, muted))
@@ -283,7 +365,23 @@ impl MugiApp {
             );
         }
 
-        list.into_any_element()
+        if picker {
+            popup
+                .child(
+                    div()
+                        .id("space-picker-list")
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_h(px(max_h - 12.))
+                        .overflow_y_scroll()
+                        .track_scroll(&self.space_scroll)
+                        .children(rows),
+                )
+                .into_any_element()
+        } else {
+            popup.children(rows).into_any_element()
+        }
     }
 
     fn build_menu_actions(
@@ -408,6 +506,12 @@ impl MugiApp {
                     new_bookmark(),
                     new_bm_folder(),
                     new_space(),
+                    MenuAction::ui(
+                        "icons/ui/sliders-horizontal.svg",
+                        "设置",
+                        |this, w, cx| this.settings(w, cx),
+                    )
+                    .key("Ctrl ,"),
                     MenuAction::ui("icons/ui/moon.svg", "深色模式", |this, _w, cx| {
                         this.toggle_theme(cx);
                     })
@@ -419,6 +523,27 @@ impl MugiApp {
                     items.push(split_item(None));
                 }
                 items.push(archive_item());
+                items.push(
+                    MenuAction::ui("icons/ui/download.svg", "下载管理", |this, w, cx| {
+                        this.open_activity(false, w, cx)
+                    })
+                    .key("Ctrl J"),
+                );
+                items.push(MenuAction::ui(
+                    "icons/ui/volume.svg",
+                    "媒体控制",
+                    |this, w, cx| this.open_activity(true, w, cx),
+                ));
+                items.push(
+                    MenuAction::ui(
+                        "icons/ui/search.svg",
+                        "在页面中查找",
+                        |this, w, cx| {
+                            this.on_find_page(&crate::FindPage, w, cx);
+                        },
+                    )
+                    .key("Ctrl F"),
+                );
                 items.push(MenuAction::ui(
                     "icons/ui/keyboard.svg",
                     "键盘快捷键",
@@ -634,7 +759,7 @@ impl MugiApp {
                 items.push(MenuAction::ui(
                     "icons/ui/link-2.svg",
                     "复制链接",
-                    move |this, w, cx| this.copy_text(&url_copy, "链接已复制", w, cx),
+                    move |this, _, cx| this.copy_text(&url_copy, cx),
                 ));
                 items.push(MenuAction::ui(
                     "icons/ui/external-link.svg",
@@ -695,6 +820,22 @@ impl MugiApp {
                 }
                 items
             }
+            MenuKind::Spaces => self
+                .workspace
+                .spaces
+                .iter()
+                .map(|space| {
+                    let sid = space.id.clone();
+                    MenuAction {
+                        icon: MenuIcon::Space(space.icon),
+                        label: space.name.clone(),
+                        key_hint: None,
+                        next: false,
+                        checked: None,
+                        run: Rc::new(move |this, _, cx| this.switch_space(&sid, cx)),
+                    }
+                })
+                .collect(),
             MenuKind::Space => {
                 let target = target_id
                     .and_then(|id| self.workspace.space_by_id(id))
@@ -718,6 +859,23 @@ impl MugiApp {
                         checked: None,
                         run: Rc::new(move |this, _w, cx| this.switch_space(&sid_switch, cx)),
                     });
+                }
+                if let Some(index) = self.workspace.spaces.iter().position(|s| s.id == target.id) {
+                    for (delta, icon, label) in [
+                        (-1isize, "icons/ui/arrow-left.svg", "向左移动"),
+                        (1, "icons/ui/arrow-right.svg", "向右移动"),
+                    ] {
+                        if index
+                            .checked_add_signed(delta)
+                            .is_some_and(|to| to < self.workspace.spaces.len())
+                        {
+                            let sid = target.id.clone();
+                            items.push(MenuAction::ui(icon, label, move |this, _, cx| {
+                                this.workspace.move_space(&sid, delta);
+                                cx.notify();
+                            }));
+                        }
+                    }
                 }
                 items.push(new_space());
                 if is_current && !space.today.is_empty() {
@@ -857,8 +1015,8 @@ impl MugiApp {
 
                 let url_copy = url.clone();
                 let copy_act =
-                    MenuAction::ui("icons/ui/link-2.svg", "复制链接", move |this, w, cx| {
-                        this.copy_text(&url_copy, "链接已复制", w, cx);
+                    MenuAction::ui("icons/ui/link-2.svg", "复制链接", move |this, _, cx| {
+                        this.copy_text(&url_copy, cx);
                     });
 
                 let id_pin = tab_id.clone();
@@ -941,6 +1099,25 @@ impl MugiApp {
                     )
                     .with_next(),
                 ];
+                {
+                    let id = tab_id.clone();
+                    items.insert(
+                        1,
+                        MenuAction::ui(
+                            if tab.muted {
+                                "icons/ui/volume.svg"
+                            } else {
+                                "icons/ui/mute.svg"
+                            },
+                            if tab.muted {
+                                "取消静音"
+                            } else {
+                                "静音标签页"
+                            },
+                            move |this, _, cx| this.toggle_mute(&id, cx),
+                        ),
+                    );
+                }
                 if active.is_some() {
                     items.push(split_item(Some(tab_id.clone())));
                 }
@@ -990,7 +1167,7 @@ impl MugiApp {
                     .map(|(_, entry)| {
                         let entry_id = entry.id;
                         MenuAction {
-                            icon: MenuIcon::Site(icon_for(&entry.url)),
+                            icon: self.site_menu_icon(&entry.url),
                             label: if entry.title.is_empty() {
                                 entry.url.clone()
                             } else {
@@ -1030,7 +1207,9 @@ impl MugiApp {
         let mut results: Vec<(MenuIcon, String, Option<String>, MenuCallback)> = Vec::new();
         let folder_owned = folder.map(ToString::to_string);
 
-        if let Some(parsed_url) = parse_address(query_raw) {
+        let direct = parse_address(query_raw);
+        let mut seen = std::collections::HashSet::new();
+        if let Some(parsed_url) = direct.clone() {
             let label = query_raw.trim().to_string();
             let f = folder_owned.clone();
             results.push((
@@ -1039,7 +1218,6 @@ impl MugiApp {
                 None,
                 Rc::new(move |this, _w, cx| this.go(&parsed_url, mode, f.as_deref(), None, cx)),
             ));
-            return results;
         }
 
         let space = self.workspace.current_space();
@@ -1062,20 +1240,24 @@ impl MugiApp {
                 if query.is_empty() {
                     return true;
                 }
-                format!("{} {}", tab.title(), domain(tab.url()))
+                format!("{} {}", tab.title(), tab.url())
                     .to_lowercase()
                     .contains(&query)
             })
             .collect();
 
         let tab_limit = if query.is_empty() { 5 } else { 4 };
-        for tab in matched_tabs.iter().take(tab_limit) {
+        for tab in matched_tabs
+            .iter()
+            .filter(|tab| seen.insert(crate::sites::suggestion_key(tab.url())))
+            .take(tab_limit)
+        {
             let tid = tab.id.clone();
             let turl = tab.url().to_string();
             let f = folder_owned.clone();
-            let icon = icon_for(tab.home.as_deref().unwrap_or_else(|| tab.url()));
+            let icon = self.site_menu_icon(tab.home.as_deref().unwrap_or_else(|| tab.url()));
             results.push((
-                MenuIcon::Site(icon),
+                icon,
                 tab.title(),
                 Some(domain(tab.url())),
                 Rc::new(move |this, _w, cx| {
@@ -1094,18 +1276,19 @@ impl MugiApp {
                 .all_bookmarks()
                 .into_iter()
                 .filter(|(item, group)| {
-                    format!("{} {} {}", item.title, domain(&item.url), group)
+                    format!("{} {} {}", item.title, item.url, group)
                         .to_lowercase()
                         .contains(&query)
                 })
+                .filter(|(item, _)| seen.insert(crate::sites::suggestion_key(&item.url)))
                 .take(3)
             {
                 let url = item.url.clone();
                 let title = item.title.clone();
                 let f = folder_owned.clone();
-                let icon = icon_for(&item.url);
+                let icon = self.site_menu_icon(&item.url);
                 results.push((
-                    MenuIcon::Site(icon),
+                    icon,
                     item.title,
                     Some(group),
                     Rc::new(move |this, _w, cx| {
@@ -1123,6 +1306,37 @@ impl MugiApp {
                 ));
             }
 
+            for visit in self
+                .workspace
+                .visits
+                .iter()
+                .filter(|v| {
+                    format!("{} {}", v.title, v.url)
+                        .to_lowercase()
+                        .contains(&query)
+                })
+                .filter(|v| {
+                    direct.as_ref() != Some(&v.url)
+                        && seen.insert(crate::sites::suggestion_key(&v.url))
+                })
+                .take(4)
+            {
+                let url = visit.url.clone();
+                let f = folder_owned.clone();
+                results.push((
+                    MenuIcon::Ui("icons/ui/rotate-ccw.svg"),
+                    if visit.title.is_empty() {
+                        url.clone()
+                    } else {
+                        visit.title.clone()
+                    },
+                    Some(format!("历史 · {}", url)),
+                    Rc::new(move |this, _w, cx| this.go(&url, mode, f.as_deref(), None, cx)),
+                ));
+            }
+            if direct.is_some() {
+                return results;
+            }
             if mode == CommandMode::New && folder.is_none() {
                 let top_mode = self.workspace.toolbar_mode == ToolbarMode::Top;
                 let mut commands: Vec<(MenuIcon, String, MenuCallback)> = vec![
@@ -1189,7 +1403,7 @@ impl MugiApp {
                 }
             }
 
-            let search_target = search_url(query_raw);
+            let search_target = self.workspace.preferences.engine.search(query_raw);
             let f = folder_owned;
             results.push((
                 MenuIcon::Ui("icons/ui/search.svg"),
@@ -1255,13 +1469,22 @@ impl MugiApp {
         let muted = theme.muted;
         let frame = theme.frame;
 
-        let mut list = div().flex().flex_col().w_full();
+        let mut list = div()
+            .id("command-suggestions-scroll")
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_h(px(max_list_h))
+            .overflow_y_scroll()
+            .track_scroll(&self.command_scroll);
         for (i, (icon, label, detail, run)) in results.into_iter().enumerate() {
             let is_sel = i == selected;
             let mut row = div()
                 .id(SharedString::from(format!("cmd-result-{i}")))
+                .active(|s| s.opacity(0.7))
                 .w_full()
                 .h(px(43.0))
+                .flex_none()
                 .px(px(11.0))
                 .rounded(px(7.0))
                 .flex()
@@ -1352,15 +1575,7 @@ impl MugiApp {
                         )),
                     ),
             )
-            .child(
-                div()
-                    .id("command-suggestions-scroll")
-                    .w_full()
-                    .max_h(px(max_list_h))
-                    .overflow_y_scroll()
-                    .track_scroll(&self.command_scroll)
-                    .child(list),
-            )
+            .child(list)
             .into_any_element()
     }
 
@@ -1843,6 +2058,46 @@ impl MugiApp {
             )
             .child(
                 div()
+                    .mt(px(14.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .children(
+                        [
+                            None,
+                            Some(0x3578dc),
+                            Some(0x139985),
+                            Some(0x77a334),
+                            Some(0xd48829),
+                            Some(0xe65c56),
+                            Some(0xcc548a),
+                            Some(0x9162d8),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, color)| {
+                            let tint = color.map(|c| gpui::rgb(c).into()).unwrap_or(ink);
+                            div()
+                                .id(("space-color", index))
+                                .size(px(27.))
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .when(self.space_color_draft == color, |d| {
+                                    d.border_2().border_color(tint)
+                                })
+                                .child(div().size(px(17.)).rounded_full().bg(tint))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.space_color_draft = color;
+                                    cx.notify();
+                                }))
+                        }),
+                    ),
+            )
+            .child(
+                div()
                     .mt(px(24.0))
                     .flex()
                     .items_center()
@@ -2038,6 +2293,13 @@ impl MugiApp {
                             .child(confirm_label)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                                 if deleting_space {
+                                    if this.workspace.downloads.iter().any(|d| d.active()) {
+                                        this.show_notice("请先完成或取消此空间的下载", None, cx);
+                                        return;
+                                    }
+                                    for d in &this.workspace.downloads {
+                                        this.activity.transfers.remove(&d.id);
+                                    }
                                     this.workspace.remove_current_space();
                                 } else {
                                     this.workspace.archive.clear();

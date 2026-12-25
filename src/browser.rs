@@ -12,6 +12,9 @@ pub struct Page {
     pub visible: bool,
     pub failed: bool,
     pub loading: bool,
+    pub playing: bool,
+    pub media: Option<crate::activity::Media>,
+    pub favicon: Option<(String, std::sync::Arc<gpui::Image>)>,
     pub generation: u64,
 }
 
@@ -110,6 +113,20 @@ impl MugiApp {
         .inset_0()
         .into_any_element()
     }
+    pub fn toggle_mute(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.workspace.tabs.get_mut(id) else {
+            return;
+        };
+        if let Some(page) = self.live.get(id).filter(|p| !p.failed) {
+            if page.host.set_muted(!tab.muted).is_err() {
+                self.show_notice("暂时无法更改此标签页的声音", None, cx);
+                return;
+            }
+        }
+        tab.muted = !tab.muted;
+        cx.notify();
+    }
+
     pub fn active_host(&self) -> Option<&WebViewHost> {
         self.live
             .get(&self.workspace.current_space().active)
@@ -218,6 +235,19 @@ impl MugiApp {
 
     pub fn prepare_pages(&mut self) {
         self.markers.borrow_mut().clear();
+        self.shell_gets.retain(|id, url| {
+            self.workspace
+                .data
+                .values()
+                .any(|data| data.tabs.get(id).is_some_and(|t| t.url() == url))
+        });
+        self.startup_errors.retain(|id| {
+            self.workspace
+                .data
+                .values()
+                .any(|space| space.tabs.contains_key(id))
+        });
+        let in_setup = self.in_setup();
         let space = self.workspace.current_space();
         self.live.retain(|id, p| {
             if !self
@@ -231,12 +261,14 @@ impl MugiApp {
                 let _ = p.host.close();
                 return false;
             }
-            let visible = p.space == space.id
+            let visible = !in_setup
+                && p.space == space.id
                 && (&space.active == id
-                    || space
-                        .split
-                        .as_ref()
-                        .is_some_and(|(a, b)| a == id || b == id));
+                    || !self.activity.fullscreen.active()
+                        && space
+                            .split
+                            .as_ref()
+                            .is_some_and(|(a, b)| a == id || b == id));
             if p.visible && !visible {
                 let _ = p.host.set_visible(false);
                 p.visible = false;
@@ -256,7 +288,7 @@ impl MugiApp {
         let env = self
             .live
             .values()
-            .filter(|p| p.space == space)
+            .filter(|p| p.space == space && !p.failed)
             .find_map(|p| p.host.environment());
         let host = if let Some(env) = env {
             WebViewHost::new_with_environment(parent, env, url)?
@@ -268,6 +300,12 @@ impl MugiApp {
                 url,
             )?
         };
+        if self.shell_gets.remove(&id).as_deref() == Some(url) {
+            host.arm_get(url);
+        }
+        if self.workspace.tabs.get(&id).is_some_and(|t| t.muted) {
+            host.set_muted(true)?;
+        }
         let events = host.subscribe();
         self.generation += 1;
         let generation = self.generation;
@@ -279,6 +317,9 @@ impl MugiApp {
                 space,
                 visible: true,
                 loading: false,
+                playing: false,
+                media: None,
+                favicon: None,
                 failed: false,
                 generation,
             },
@@ -290,18 +331,91 @@ impl MugiApp {
                         let Some(page) = this
                             .live
                             .get_mut(&id)
-                            .filter(|p| p.generation == generation)
+                            .filter(|p| p.generation == generation && !p.failed)
                         else {
                             return;
                         };
                         let active = page.visible && page.space == this.workspace.current;
                         match event {
-                            Event::Failed => {
+                            Event::ProcessLost(Some(url))
+                                if active
+                                    && this
+                                        .workspace
+                                        .tabs
+                                        .get(&id)
+                                        .is_some_and(|tab| tab.url() == url) =>
+                            {
+                                // The new controller has no shell_gets entry: a second loss stays manual.
+                                this.live.remove(&id);
+                                eprintln!("[mugi-web] retry uncommitted GET");
+                            }
+                            Event::Failed | Event::ProcessLost(_) => {
                                 page.failed = true;
                                 let _ = page.host.set_visible(false);
                             }
+                            Event::Download(op, path) => {
+                                let space = page.space.clone();
+                                let source = page.host.address_title().ok().map(|pair| pair.0);
+                                let blank = source
+                                    .as_deref()
+                                    .is_some_and(|url| url.is_empty() || url == "about:blank");
+                                let owner = if active
+                                    && blank
+                                    && this.workspace.current_space().today.contains(&id)
+                                {
+                                    let _ = page.host.set_visible(false);
+                                    this.workspace.discard_attachment_tab(&id);
+                                    this.live.remove(&id).map(|p| p.host)
+                                } else {
+                                    if let Some(url) = source.filter(|url| {
+                                        url.starts_with("http://") || url.starts_with("https://")
+                                    }) {
+                                        if let Some(tab) = this
+                                            .workspace
+                                            .data
+                                            .get_mut(&space)
+                                            .and_then(|d| d.tabs.get_mut(&id))
+                                        {
+                                            tab.history = vec![url];
+                                            tab.index = 0;
+                                        }
+                                    }
+                                    None
+                                };
+                                this.track_download(space, op, path, owner, cx);
+                            }
+                            Event::Media(media) => {
+                                page.media = media.present.then_some(media);
+                            }
+                            Event::Fullscreen(on) if active || !on => {
+                                this.page_fullscreen(&id, on, window, cx)
+                            }
+                            Event::LinkDrag(on) if active => this.page_drag_hint(on, cx),
+                            Event::Playing(playing) => page.playing = playing,
+                            Event::Favicon(url, bytes) => {
+                                if page
+                                    .host
+                                    .address_title()
+                                    .is_ok_and(|(current, _)| current == url)
+                                {
+                                    let image = std::sync::Arc::new(gpui::Image::from_bytes(
+                                        gpui::ImageFormat::Png,
+                                        bytes,
+                                    ));
+                                    if let Some(data) = this.workspace.data.get_mut(&page.space) {
+                                        data.remember_icon(&url, image.clone());
+                                    }
+                                    page.favicon = Some((url, image));
+                                    eprintln!("[mugi-web] favicon ready");
+                                }
+                            }
                             Event::Loading(loading) => page.loading = loading,
                             Event::History(history) => page.history = history,
+                            Event::Visited(url, title) => {
+                                if let Some(space) = this.workspace.data.get_mut(&page.space) {
+                                    space.record_visit(url, title);
+                                }
+                            }
                             Event::Changed => {
                                 if let Ok((url, title)) = page.host.address_title() {
                                     if url.starts_with("http://") || url.starts_with("https://") {
@@ -323,19 +437,27 @@ impl MugiApp {
                             }
                             Event::Focus if active => {
                                 this.panel = None;
-                                this.peek = false;
+                                if this.drag.pointer.is_none() && !cx.has_active_drag() {
+                                    this.peek = false;
+                                }
                                 this.activate_pane(&id, cx);
                             }
                             Event::New(url) if active => {
-                                this.go(&url, CommandMode::New, None, None, cx)
+                                this.workspace.open_tab(url, "today", false, None);
+                                this.panel = None;
+                                this.peek = false;
                             }
                             Event::Key(key) if active => match key {
+                                0xbc => this.settings(window, cx),
+                                0x4a => this.open_activity(false, window, cx),
+                                0x7a => this.f11(window, cx),
                                 0x4c => this.open_command(CommandMode::Address, None, window, cx),
                                 0x54 => this.open_command(CommandMode::New, None, window, cx),
                                 0x57 => this.close_tab(&id, false, cx),
                                 0x52 => this.refresh_active(cx),
                                 0x44 => this.toggle_pin(&id, cx),
                                 0x142 => this.toggle_toolbar_mode(cx),
+                                0x53 => this.toggle_sidebar(cx),
                                 0x154 => this.restore_tab(None, cx),
                                 0x109 => this.cycle_tab(-1, cx),
                                 0xbb | 0x6b => {
@@ -376,28 +498,66 @@ impl MugiApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !self.live.contains_key(id) {
+        if !self.live.contains_key(id) && !self.startup_errors.contains(id) {
             if let Err(error) = self.create_page(id.to_owned(), url, window, cx) {
-                tracing::warn!(%error,"WebView2");
+                self.startup_errors.insert(id.to_owned());
+                eprintln!("[mugi-web] startup failed: {error:#}");
             }
         }
         let Some(page) = self.live.get_mut(id).filter(|p| !p.failed) else {
             let id = id.to_owned();
+            let theme = crate::theme::Theme::for_mode(self.workspace.theme);
+            let crashed = self
+                .live
+                .get(&id)
+                .is_some_and(|p| p.host.webview().is_some());
+            let retry = div()
+                .id("web-retry")
+                .cursor_pointer()
+                .px_4()
+                .py_2()
+                .rounded_md()
+                .bg(theme.ink)
+                .text_color(theme.surface)
+                .child("重新加载")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.startup_errors.remove(&id);
+                    this.live.remove(&id);
+                    cx.notify();
+                }));
+            let repair = div()
+                .id("web-runtime")
+                .cursor_pointer()
+                .text_sm()
+                .underline()
+                .child("前往微软官网下载 WebView2 运行时")
+                .on_click(cx.listener(|_, _, _, cx| {
+                    cx.open_url(
+                        "https://developer.microsoft.com/microsoft-edge/webview2/#download-section",
+                    )
+                }));
+
+            let hint = if crashed {
+                "重新加载会打开当前网址，未保存的页面内容可能丢失。"
+            } else {
+                "请先重试。若仍无法启动，请安装或修复 WebView2 后重启 Mugi。"
+            };
             return div()
                 .size_full()
                 .flex()
+                .flex_col()
+                .gap(gpui::px(12.))
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .id("web-retry")
-                        .cursor_pointer()
-                        .child("网页引擎未启动，请检查 WebView2 运行时。点击重试")
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.live.remove(&id);
-                            cx.notify();
-                        })),
-                )
+                .text_color(theme.ink)
+                .child(if crashed {
+                    "网页进程已退出"
+                } else {
+                    "网页引擎暂时不可用"
+                })
+                .child(div().text_color(theme.muted).text_sm().child(hint))
+                .child(retry)
+                .when(!crashed, |d| d.child(repair))
                 .into_any_element();
         };
         if !page.visible {
