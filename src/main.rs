@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod activity;
 mod activity_ui;
 mod address_input;
@@ -22,6 +24,8 @@ mod storage;
 mod system_browser;
 mod theme;
 mod toolbar;
+mod vault;
+mod vault_windows;
 mod webview;
 mod workspace;
 
@@ -247,6 +251,7 @@ fn space_scroll_and_undo_round_trip() {
 }
 
 pub struct MugiApp {
+    password_clipboard: Option<u32>,
     setup: setup::Setup,
     activity: activity::Activity,
     inactive_views: HashMap<String, SpaceView>,
@@ -392,6 +397,9 @@ impl MugiApp {
             space.split = None;
         }
         cx.observe_window_activation(window, |this, w, cx| {
+            if !w.is_window_active() {
+                this.lock_passwords(cx);
+            }
             if w.is_window_active() {
                 let current = system_browser::current();
                 if this.default_visible() && current == "Mugi" && this.setup.default != "Mugi" {
@@ -474,6 +482,7 @@ impl MugiApp {
         })
         .detach();
         cx.on_release(|app, _| {
+            app.clear_password_clipboard();
             app.save_session();
             if let Some(writer) = app.writer.take() {
                 writer.finish();
@@ -762,6 +771,7 @@ impl MugiApp {
 
         Self {
             setup: setup::Setup::default(),
+            password_clipboard: None,
             focus_handle,
             workspace,
             writer,
@@ -819,6 +829,7 @@ impl MugiApp {
 
     fn sync_input_themes(&self, cx: &mut Context<Self>) {
         let theme = Theme::for_mode(self.workspace.theme);
+        self.sync_password_theme(&theme, cx);
         for input in [
             &self.inline_input,
             &self.command_input,
@@ -907,6 +918,8 @@ impl MugiApp {
                 restored.downloads = std::mem::take(&mut self.workspace.downloads);
                 restored.icons = std::mem::take(&mut self.workspace.icons);
                 restored.visits = std::mem::take(&mut self.workspace.visits);
+                restored.dark_exceptions = std::mem::take(&mut self.workspace.dark_exceptions);
+                restored.disable_web_passwords = self.workspace.disable_web_passwords;
                 self.workspace.data.insert(current, restored);
                 self.sync_input_themes(cx);
             }
@@ -915,6 +928,7 @@ impl MugiApp {
     }
 
     pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.leave_passwords();
         self.panel = None;
         self.bm_folder_picker_open = false;
         self.bm_error = None;
@@ -1231,6 +1245,7 @@ impl MugiApp {
             ThemeMode::Dark => ThemeMode::Light,
             ThemeMode::Light => ThemeMode::Dark,
         };
+        self.sync_web_colors();
         self.sync_input_themes(cx);
         cx.notify();
     }
@@ -1693,6 +1708,7 @@ impl Focusable for MugiApp {
 impl Render for MugiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_viewport = window.viewport_size();
+        self.check_password_scope();
         let curtain = self.curtain(window, cx);
         if self.in_setup() {
             self.drag.layout.borrow_mut().blocked = true;
@@ -1704,6 +1720,7 @@ impl Render for MugiApp {
         }
         let switched = self.displayed_space != self.workspace.current;
         if switched {
+            self.clear_password_clipboard();
             self.copied = None;
             self.drag.clear();
             cx.stop_active_drag(window);

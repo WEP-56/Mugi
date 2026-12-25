@@ -201,6 +201,8 @@ pub struct Workspace {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
+    #[serde(default)]
+    pub native_colors_only: bool,
     pub onboarding: bool,
     pub reduced: bool,
     pub start_empty: bool,
@@ -233,6 +235,10 @@ pub struct Visit {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpaceData {
+    #[serde(default)]
+    pub disable_web_passwords: bool,
+    #[serde(default)]
+    pub dark_exceptions: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub extensions: Vec<ExtensionState>,
     #[serde(default)]
@@ -304,6 +310,15 @@ impl std::ops::DerefMut for Workspace {
 }
 
 impl Workspace {
+    pub fn web_colors(&self, data: &SpaceData, url: &str) -> crate::webview::Colors {
+        let dark = self.theme == ThemeMode::Dark;
+        let adaptive = dark
+            && !self.preferences.native_colors_only
+            && crate::sites::web_host(url)
+                .is_some_and(|host| !data.dark_exceptions.contains(&host));
+        crate::webview::Colors { dark, adaptive }
+    }
+
     pub fn uid(&mut self, prefix: &str) -> String {
         self.next_seq += 1;
         format!("{prefix}-{}", self.next_seq)

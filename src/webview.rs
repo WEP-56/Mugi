@@ -25,6 +25,53 @@ use windows::{
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub struct Colors {
+    pub dark: bool,
+    pub adaptive: bool,
+}
+
+impl Colors {
+    fn apply(self, controller: &ICoreWebView2Controller, view: &ICoreWebView2) {
+        // PreferredColorScheme is shared by a profile. Only the auto-dark override
+        // is scoped to a single page, so two panes can have different exceptions.
+        unsafe {
+            let scheme = if self.dark {
+                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
+            } else {
+                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+            };
+            if let Ok(profile) = view.cast::<ICoreWebView2_13>().and_then(|v| v.Profile()) {
+                let _ = profile.SetPreferredColorScheme(scheme);
+            }
+            if let Ok(c) = controller.cast::<ICoreWebView2Controller2>() {
+                let shade = if self.dark { 28 } else { 255 };
+                let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: shade,
+                    G: shade,
+                    B: shade,
+                });
+            }
+            let params = if self.adaptive {
+                w!(r#"{"enabled":true}"#)
+            } else {
+                w!("{}")
+            };
+            let _ = view.CallDevToolsProtocolMethod(
+                w!("Emulation.setAutoDarkModeOverride"),
+                params,
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|result, _| {
+                    if result.is_err() {
+                        tracing::warn!("adaptive dark mode unavailable");
+                    }
+                    Ok(())
+                })),
+            );
+        }
+    }
+}
+
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -81,6 +128,9 @@ pub enum Event {
 }
 
 struct Inner {
+    web_passwords: bool,
+    web_passwords_failed: bool,
+    colors: Option<Colors>,
     recovery: Rc<RefCell<crate::recovery::Recovery>>,
     events: Option<async_channel::Sender<Event>>,
     holes: Vec<[i32; 4]>,
@@ -376,6 +426,9 @@ impl WebViewHost {
         );
         Ok(Self {
             inner: Rc::new(RefCell::new(Inner {
+                web_passwords: false,
+                web_passwords_failed: false,
+                colors: None,
                 recovery: Default::default(),
                 id,
                 parent,
@@ -489,16 +542,9 @@ impl WebViewHost {
                 c3.add_RasterizationScaleChanged(&handler, &mut token)?;
             }
         }
-        if let Ok(c2) = controller.cast::<ICoreWebView2Controller2>() {
-            unsafe {
-                c2.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                    A: 255,
-                    R: 255,
-                    G: 255,
-                    B: 255,
-                })?;
-            }
-        }
+        Self::apply_web_passwords(inner, &webview);
+        let colors = inner.borrow().colors.unwrap_or_default();
+        colors.apply(&controller, &webview);
         let recovery = inner.borrow().recovery.clone();
         let completed = recovery.clone();
         let weak = Rc::downgrade(inner);
@@ -1071,6 +1117,73 @@ impl WebViewHost {
             )?;
         }
         Ok(())
+    }
+
+    // WebView2 owns both the save prompt and the matching/filling of sign-ins.
+    // Never pass form values through the page message bridge or Mugi session.
+    fn apply_web_passwords(inner: &RefCell<Inner>, view: &ICoreWebView2) {
+        let enabled = inner.borrow().web_passwords;
+        let configure = || -> windows::core::Result<bool> {
+            let mut actual = BOOL::default();
+            unsafe {
+                if let Ok(profile) = view
+                    .cast::<ICoreWebView2_13>()
+                    .and_then(|v| v.Profile())
+                    .and_then(|p| p.cast::<ICoreWebView2Profile6>())
+                {
+                    profile.SetIsPasswordAutosaveEnabled(enabled)?;
+                    profile.IsPasswordAutosaveEnabled(&mut actual)?;
+                } else {
+                    let settings = view.Settings()?.cast::<ICoreWebView2Settings4>()?;
+                    settings.SetIsPasswordAutosaveEnabled(enabled)?;
+                    settings.IsPasswordAutosaveEnabled(&mut actual)?;
+                }
+            }
+            Ok(actual.as_bool())
+        };
+        let failed = !configure().is_ok_and(|actual| actual == enabled);
+        inner.borrow_mut().web_passwords_failed = failed;
+        if failed {
+            tracing::warn!("WebView2 could not apply password preferences");
+        }
+    }
+
+    pub fn set_web_passwords(&self, enabled: bool) {
+        self.inner.borrow_mut().web_passwords = enabled;
+        if let Some(view) = self.webview() {
+            Self::apply_web_passwords(&self.inner, &view);
+        }
+    }
+
+    pub fn web_passwords_failed(&self) -> bool {
+        self.inner.borrow().web_passwords_failed
+    }
+
+    // Limit deletion to this profile's saved sign-ins. Cookies, history and
+    // other form data have separate flags and must remain intact.
+    pub fn clear_web_passwords(&self) -> Result<async_channel::Receiver<bool>> {
+        let view = self.webview().context("WebView2 not ready")?;
+        let (tx, rx) = async_channel::bounded(1);
+        let done = ClearBrowsingDataCompletedHandler::create(Box::new(move |result| {
+            let _ = tx.try_send(result.is_ok());
+            Ok(())
+        }));
+        unsafe {
+            let profile = view
+                .cast::<ICoreWebView2_13>()?
+                .Profile()?
+                .cast::<ICoreWebView2Profile2>()?;
+            profile.ClearBrowsingData(COREWEBVIEW2_BROWSING_DATA_KINDS_PASSWORD_AUTOSAVE, &done)?;
+        }
+        Ok(rx)
+    }
+
+    pub fn set_colors(&self, colors: Colors) {
+        if self.inner.borrow_mut().colors.replace(colors) != Some(colors)
+            && let (Some(controller), Some(view)) = (self.controller(), self.webview())
+        {
+            colors.apply(&controller, &view);
+        }
     }
 
     pub fn set_muted(&self, muted: bool) -> Result<()> {

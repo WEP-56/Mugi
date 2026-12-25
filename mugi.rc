@@ -1,1 +1,28 @@
 1 ICON "icon.ico"
+
+#define STR_INNER(x) #x
+#define STR(x) STR_INNER(x)
+#define MUGI_VERSION STR(MUGI_MAJOR) "." STR(MUGI_MINOR) "." STR(MUGI_PATCH)
+
+1 VERSIONINFO
+FILEVERSION MUGI_MAJOR,MUGI_MINOR,MUGI_PATCH,0
+PRODUCTVERSION MUGI_MAJOR,MUGI_MINOR,MUGI_PATCH,0
+FILETYPE 1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "WEP-56"
+            VALUE "FileDescription", "Mugi"
+            VALUE "FileVersion", MUGI_VERSION
+            VALUE "OriginalFilename", "mugi.exe"
+            VALUE "ProductName", "Mugi"
+            VALUE "ProductVersion", MUGI_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

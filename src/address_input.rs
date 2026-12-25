@@ -159,6 +159,9 @@ impl InputStyle {
 }
 
 pub struct TextInput {
+    // For password fields content, IME queries, layouts and emitted events only
+    // ever see bullets. Plaintext lives separately for the lifetime of the form.
+    secret: Option<zeroize::Zeroizing<String>>,
     focus_handle: FocusHandle,
     content: SharedString,
     placeholder: SharedString,
@@ -182,6 +185,7 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            secret: None,
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: placeholder.into(),
@@ -208,6 +212,7 @@ impl TextInput {
             cx.emit(InputEvent::Blur);
         });
         Self {
+            secret: None,
             focus_handle,
             content: "".into(),
             placeholder: placeholder.into(),
@@ -221,6 +226,27 @@ impl TextInput {
             style,
             _blur_sub: Some(sub),
         }
+    }
+
+    pub fn password(placeholder: &'static str, style: InputStyle, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(placeholder, style, cx);
+        input.secret = Some(Default::default());
+        input
+    }
+
+    pub fn password_value(&self) -> Option<&str> {
+        self.secret.as_ref().map(|s| s.as_str())
+    }
+
+    fn mask_insertion<'a>(
+        &mut self,
+        range: &Range<usize>,
+        text: &'a str,
+    ) -> std::borrow::Cow<'a, str> {
+        let Some(secret) = &mut self.secret else {
+            return text.into();
+        };
+        masked_edit(secret, range, text).into()
     }
 
     pub fn set_max_len(&mut self, max_len: Option<usize>) {
@@ -255,7 +281,11 @@ impl TextInput {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
-        let s = value.into();
+        let mut s = value.into();
+        if let Some(secret) = &mut self.secret {
+            *secret = zeroize::Zeroizing::new(s.to_string());
+            s = "•".repeat(secret.chars().count()).into();
+        }
         let len = s.len();
         self.content = s;
         self.selected_range = len..len;
@@ -446,6 +476,9 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        if self.secret.is_some() {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -454,6 +487,9 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
+        if self.secret.is_some() {
+            return;
+        }
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
@@ -635,6 +671,8 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        let insertion = self.mask_insertion(&range, new_text);
+        let new_text = insertion.as_ref();
         let mut next =
             self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
         let mut new_cursor = range.start + new_text.len();
@@ -668,6 +706,8 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        let insertion = self.mask_insertion(&range, new_text);
+        let new_text = insertion.as_ref();
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -744,6 +784,37 @@ impl EntityInputHandler for TextInput {
         let utf8_index = last_layout.closest_index_for_x(line_point.x);
         Some(self.offset_to_utf16(utf8_index))
     }
+}
+
+fn masked_edit(
+    secret: &mut zeroize::Zeroizing<String>,
+    range: &Range<usize>,
+    text: &str,
+) -> String {
+    let byte = |n: usize| {
+        secret
+            .char_indices()
+            .nth(n / '•'.len_utf8())
+            .map_or(secret.len(), |v| v.0)
+    };
+    let (start, end) = (byte(range.start), byte(range.end));
+    let mut next = zeroize::Zeroizing::new(String::with_capacity(
+        secret.len() - (end - start) + text.len(),
+    ));
+    next.push_str(&secret[..start]);
+    next.push_str(text);
+    next.push_str(&secret[end..]);
+    *secret = next;
+    "•".repeat(text.chars().count())
+}
+
+#[test]
+fn masked_unicode_replacements() {
+    let mut s = zeroize::Zeroizing::new(String::new());
+    assert_eq!(masked_edit(&mut s, &(0..0), "a猫🐈z"), "••••");
+    assert_eq!(masked_edit(&mut s, &(3..9), "12"), "••");
+    assert!(s.as_str() == "a12z");
+    assert!(masked_edit(&mut s, &(0..12), "").is_empty() && s.is_empty());
 }
 
 struct TextElement {

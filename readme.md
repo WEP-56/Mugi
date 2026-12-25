@@ -13,6 +13,19 @@
   </tr>
 </table>
 
+## 下载　<samp>WINDOWS · X64</samp>
+
+[GitHub Releases ↗](https://github.com/WEP-56/Mugi/releases/latest)　🐾
+
+| 文件 | 用途 |
+| --- | --- |
+| <samp>Setup.exe</samp> | 安装到当前用户。缺少 WebView2 时联网安装。卸载保留个人数据。 |
+| <samp>Portable.zip</samp> | 解压到可写目录，直接运行 <samp>mugi.exe</samp>。保留 <samp>Mugi.portable</samp>，数据写入同目录的 <samp>Data</samp>。需系统已安装 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。 |
+
+设为默认浏览器　<kbd>Ctrl</kbd> + <kbd>,</kbd> → 默认浏览器 → 设为默认 → 在 Windows 确认 HTTP 和 HTTPS。
+
+<sub>便携版请先选定存放位置。移动程序后需重新注册。加密密码和登录状态依赖 Windows 用户环境。</sub>
+
 ## 操作　`CONTROLS`
 
 | 功能 | 操作 |
@@ -35,7 +48,7 @@ cargo build --release --locked
 ```
 
 <details>
-  <summary>本地数据　<samp>LOCAL DATA</samp></summary>
+  <summary>安装版数据　<samp>LOCAL DATA</samp></summary>
 
 ```text
 %LOCALAPPDATA%\Mugi\

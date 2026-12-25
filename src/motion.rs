@@ -94,8 +94,8 @@ impl Motion {
     pub fn refresh(&mut self) {
         self.refresh.snap(false);
     }
-    pub fn refresh_turn(&self) -> f32 {
-        (self.refresh.value - 1.) * 0.8
+    pub fn refresh_rotation(&self) -> gpui::Radians {
+        gpui::radians((self.refresh.value - 1.) * 0.8 * std::f32::consts::TAU)
     }
     pub fn fold(&mut self, id: &str, expanded: bool) {
         let fade = self.folders.entry(id.into()).or_insert_with(|| {
@@ -410,6 +410,31 @@ impl MugiApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn refresh_rotates_back_to_rest_even_after_a_restart() {
+        let mut motion = Motion::default();
+        let t = Instant::now();
+        let mid = t + Duration::from_millis(180);
+        let start = gpui::radians(-0.8 * std::f32::consts::TAU);
+        motion.refresh();
+        assert!(motion.refresh.step(true, t, 360., false));
+        assert_eq!(motion.refresh_rotation(), start);
+        assert!(motion.refresh.step(true, mid, 360., false));
+        let halfway = motion.refresh_rotation().0;
+        assert!(start.0 < halfway && halfway < 0.);
+
+        motion.refresh();
+        assert_eq!(motion.refresh_rotation(), start);
+        assert!(motion.refresh.step(true, mid, 360., false));
+        let end = mid + Duration::from_millis(360);
+        assert!(!motion.refresh.step(true, end, 360., false));
+        assert_eq!(motion.refresh_rotation(), gpui::radians(0.));
+
+        motion.refresh();
+        assert!(!motion.refresh.step(true, end, 360., true));
+        assert_eq!(motion.refresh_rotation(), gpui::radians(0.));
+    }
+
     #[test]
     fn reversing_a_drawer_keeps_the_current_position() {
         let mut fade = Fade::default();

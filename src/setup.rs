@@ -6,9 +6,11 @@ use crate::{
 };
 use gpui::{AnyElement, Div, FontWeight, img, rgb, svg};
 use std::time::Instant;
+mod passwords;
 
 #[derive(Default)]
 pub struct Setup {
+    passwords: Option<passwords::PasswordPage>,
     replay: bool,
     step: usize,
     tab: usize,
@@ -142,7 +144,7 @@ fn browser_icon(name: &str, sz: f32, fg: gpui::Hsla) -> AnyElement {
         "Edge" | "Chrome" | "Firefox" => img(format!("browsers/{}.svg", name.to_lowercase()))
             .size(px(sz))
             .into_any_element(),
-        "Mugi" => img("icon.png").size(px(sz)).into_any_element(),
+        "Mugi" | system_browser::OTHER_COPY => img("icon.png").size(px(sz)).into_any_element(),
         "Brave" | "Vivaldi" => row()
             .rounded(px(sz * 0.29))
             .size(px(sz))
@@ -243,6 +245,7 @@ impl MugiApp {
         self.setup.default = system_browser::current();
         self.setup.drawer = None;
         self.setup.tab = 0;
+        self.setup.passwords = None;
         self.setup.confirm = false;
         self.panel = Some(Panel::Settings);
         cx.notify();
@@ -746,11 +749,20 @@ impl MugiApp {
     }
     pub fn settings_popup(&self, t: &Theme, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut tabs = row();
-        for (i, name) in ["常规", "导入", "默认浏览器", "数据与下载"]
+        for (i, name) in ["常规", "导入", "默认浏览器", "数据与下载", "密码"]
             .into_iter()
             .enumerate()
         {
-            tabs = tabs.child(button(name, self.setup.tab == i, t, cx, move |a, _, cx| {
+            tabs = tabs.child(button(name, self.setup.tab == i, t, cx, move |a, w, cx| {
+                if a.setup.tab == i {
+                    return;
+                }
+                a.setup.passwords = None;
+                w.focus(&a.focus_handle, cx);
+                if i == 4 {
+                    a.open_passwords(w, cx);
+                    return;
+                }
                 if i == 1 {
                     a.scan_sources(cx);
                 }
@@ -759,15 +771,39 @@ impl MugiApp {
             }))
         }
         let content = match self.setup.tab {
-            0 => self.preferences(t, cx).child(line("首次设置").child(button(
-                "重新运行首次引导",
-                false,
-                t,
-                cx,
-                Self::replay_setup,
-            ))),
+            0 => self
+                .preferences(t, cx)
+                .child(
+                    row()
+                        .id("adaptive-web-colors")
+                        .cursor_pointer()
+                        .h(px(35.))
+                        .child(ui_icon("icons/ui/moon.svg", 17., t.ink))
+                        .child(div().flex_1().child("自适应深色模式"))
+                        .child(crate::components::menu_switch(
+                            !self.workspace.preferences.native_colors_only,
+                            t,
+                        ))
+                        .on_click(cx.listener(|a, _, _, cx| {
+                            a.workspace.preferences.native_colors_only ^= true;
+                            a.sync_web_colors();
+                            cx.notify();
+                        })),
+                )
+                .child(note(
+                    "网页跟随 Mugi 外观。开启后也会调暗浅色网页，可在网站菜单单独关闭。",
+                    t,
+                ))
+                .child(line("首次设置").child(button(
+                    "重新运行首次引导",
+                    false,
+                    t,
+                    cx,
+                    Self::replay_setup,
+                ))),
             1 => self.import_view(t, cx),
             2 => self.default_view(t, w, cx),
+            4 => self.passwords_view(t, cx),
             _ => column()
                 .child(note(
                     format!(
@@ -823,7 +859,13 @@ impl MugiApp {
                     .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
             )
             .child(tabs)
-            .child(content.min_h(px(208.)))
+            .child(
+                div()
+                    .id("settings-body")
+                    .max_h(px((f32::from(w.viewport_size().height) - 178.).max(112.)))
+                    .overflow_y_scroll()
+                    .child(content.min_h(px(304.))),
+            )
             .into_any_element()
     }
     fn jump(&mut self, n: usize, w: &mut Window, cx: &mut Context<Self>) {

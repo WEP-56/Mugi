@@ -31,12 +31,23 @@
 | Ternlet 同上 | `crates/webview-host/src/lib.rs`、`chrome/tabs.rs` | `src/webview.rs` 读取当前控制器 PNG 及音频状态，`src/sidebar.rs` 与 `src/panels.rs` 提供静音操作。 |
 | OpenArc 同上 | `Desktop/openarc-webview/src/recovery.rs` | `src/recovery.rs` 移植导航状态和三项测试，重建后的控制器从空状态开始。 |
 | OpenArc 同上 | `platform.rs`、`page_extras.rs`、`openarc-webview/src/webview2.rs` | `src/browser.rs` 逐页求交、代次检查，`src/webview.rs` 和 `src/panels.rs` 用引擎历史条目 ID 跳转。 |
+| OpenArc 同上 | `Desktop/openarc-native/src/credentials_windows.rs` | `src/vault_windows.rs` 参考 Windows Hello 和当前用户验证流程。 |
 
 Windows 复测用 `cargo test --locked`、`cargo build --locked`，再运行 `python qa/windows_smoke.py`。脚本在 `target/smoke-*` 创建独立测试目录，使用本机 HTTP 服务和 1260 × 800 客户区，要求 100% 缩放。测试命中、两种布局、面板、同源 Cookie 与 localStorage、退出重开、关闭与归档、标签排序、固定、拖入收藏、双栏覆盖和退出分屏。真实拖放用 `python qa/drag_smoke.py`，需要 Pillow、100% 缩放和至少 2400 × 900 的空闲桌面。脚本会移动系统指针，使用本地网页、独立 Mugi 进程和 Windows Forms 拖放源，结束后恢复指针。请与其他窗口测试串行运行。
 
 可用 `MUGI_SMOKE_EXE` 指定预览程序。设置 `MUGI_SMOKE_CRASH=1` 并安装 Python 的 psutil 后，脚本会额外在临时目录启动测试实例，核对父进程和用户目录后主动终止该测试实例的 WebView2 浏览器进程，分别验证提交前和提交后恢复。
 
-## 本轮 · 精简提示与分屏拖放
+## 本轮 · 网页外观与密码管理
+
+- [x] 网页跟随 Mugi 明暗，默认调暗浅色网页。网站菜单的例外按空间和主机保存。
+- [x] 密码管理按空间隔离，支持手动添加、搜索、复制、编辑和删除。网站和账号用于检索，密码由当前 Windows 用户的 DPAPI 加密。离开密码页或窗口失焦后重新锁定。
+- [x] `qa/appearance_smoke.py` 在真实 WebView2 上验证主题切换、单站开关、手动添加和搜索。临时账号密码未以明文写入密码库、会话或日志。单元测试覆盖 DPAPI 读写和隔离、取消及过期验证回调。设置引导和 Windows 窗口回归通过。
+- [x] 用户已确认本机 Windows 身份验证正常。
+- [ ] 实测取消、复制后 30 秒清理、编辑与离页重新验证。
+- [x] 每个空间使用独立的 WebView2 登录保存提示与自动填充。设置 → 密码可关闭保存提示，已存密码仍会自动填充。清除本空间的全部网页登录密码需二次确认。当前空间需有已加载的网页。
+- [x] 网页登录由 WebView2 管理，独立于手动密码库。两者不相互导入，设置页不列出原生密码。实测本机 WebView2 154 的保存提示、重启自动填充、跨空间隔离、关闭保存提示与清除。测试脚本 `qa/web_logins_smoke.py` 使用临时数据、中文运行时、100% 缩放、pywin32 与 psutil。
+
+## 精简提示与分屏拖放
 
 - [x] 去掉工具栏切换、收藏、复制、移动和下载完成的纯状态浮条，保留错误和撤销。复制链接在原按钮反馈。
 - [x] 顶栏和侧栏共用分屏拖放按钮。拖动链接时高亮并轻跳，悬停后可直接松手。已有分屏保留当前侧。
@@ -182,6 +193,7 @@ Windows 复测用 `cargo test --locked`、`cargo build --locked`，再运行 `py
 
 ## 08 · 动效、资源和发布验收
 
+- [x] 修复刷新图标旋转时负百分比触发 GPUI 断言导致的闪退，改用弧度。Windows 100% 缩放下，顶栏和侧栏连续点击刷新、F5、Ctrl+R 均实测通过，每次只发出一个页面请求。
 - [x] 地址栏、菜单和抽屉共用半透明圆角遮罩，沿用 OpenArc 逐行裁剪，只挖掉完全覆盖的像素。100% 下用白底网页核对边缘过渡。
 - [x] 网页外框分离阴影和内容裁剪，四角使用抗锯齿遮罩，启用 WebView2 Fluent 浮动滚动条。100% 下用白底长页和图片页核对四边、圆角及滚动条占宽。
 - [x] 窗口关闭键悬浮同步反转 X 的颜色。复用 OpenArc 的 platform.rs rounded_hole，按实际浮层边界裁剪并逐分屏求交。100% 下截图核对关闭键与地址弹窗黑边，分屏 Esc 恢复命中通过。
@@ -191,4 +203,5 @@ Windows 复测用 `cargo test --locked`、`cargo build --locked`，再运行 `py
 - [x] 移植 OpenArc `recovery.rs`。可见页由浏览器主动发起且尚未提交的 HTTP(S) GET 最多自动重试一次。表单、脚本、重定向、历史操作和已提交页面不自动重放。三项状态测试和 Windows 独立进程退出实测通过，提交后点击重新加载才发出新请求。
 - [ ] 补测多控制器同时退出、旧回调晚到和后台页恢复。
 - [ ] 自动化覆盖空间数据、会话迁移、回调代次、树落点、裁剪坐标和恢复策略。运行 `cargo fmt --check`、`cargo test --locked`、`cargo build --release --locked`，另存 Windows 实测记录与未验项。
-- [ ] 在干净 Windows 环境验证安装、首次启动、更新保留数据、卸载和 ZIP 运行。检查许可、资源和 WebView2 运行时引导，确保包内没有测试 Profile、个人路径或日志。
+- [x] Windows x64 发版。推送版本 tag 后测试、构建、打包并发布 GitHub Release。本机已验证 Setup 安装、启动、覆盖安装、卸载和 Portable 解压启动，核对许可文件、程序哈希、独立数据目录和 ZIP 清单。
+- [ ] 在未安装 WebView2 的干净 Windows 环境验证运行时引导和跨版本升级保留数据。

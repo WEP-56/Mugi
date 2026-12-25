@@ -1063,7 +1063,7 @@ impl MugiApp {
 
                 if kind == MenuKind::Site {
                     let url_ext = url.clone();
-                    return vec![
+                    let mut items = vec![
                         copy_act,
                         bm_act,
                         pin_act,
@@ -1074,6 +1074,33 @@ impl MugiApp {
                             move |_this, _w, cx| cx.open_url(&url_ext),
                         ),
                     ];
+                    if !self.workspace.preferences.native_colors_only
+                        && let Some(host) = crate::sites::web_host(&url)
+                    {
+                        let enabled = !self.workspace.dark_exceptions.contains(&host);
+                        items.insert(
+                            3,
+                            MenuAction::ui(
+                                "icons/ui/moon.svg",
+                                "本站自适应深色",
+                                move |a, _, _| {
+                                    if enabled {
+                                        a.workspace.dark_exceptions.insert(host.clone());
+                                    } else {
+                                        a.workspace.dark_exceptions.remove(&host);
+                                    }
+                                    a.sync_web_colors();
+                                },
+                            )
+                            .with_checked(enabled),
+                        );
+                    }
+                    items.push(MenuAction::ui(
+                        "icons/ui/key.svg",
+                        "密码管理器",
+                        |a, w, cx| a.open_passwords(w, cx),
+                    ));
+                    return items;
                 }
 
                 let id_ren = tab_id.clone();

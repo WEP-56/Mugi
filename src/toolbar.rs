@@ -490,9 +490,9 @@ impl MugiApp {
                 .flex_none()
                 .text_color(muted)
                 .when(!loading, |icon| {
-                    icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(
-                        self.motion.refresh_turn(),
-                    )))
+                    icon.with_transformation(gpui::Transformation::rotate(
+                        self.motion.refresh_rotation(),
+                    ))
                 }),
         );
         if has_active {

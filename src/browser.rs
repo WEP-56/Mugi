@@ -233,6 +233,17 @@ impl MugiApp {
         cx.notify();
     }
 
+    pub fn sync_web_colors(&self) {
+        for (id, page) in &self.live {
+            if let Some(data) = self.workspace.data.get(&page.space)
+                && let Some(tab) = data.tabs.get(id)
+            {
+                page.host
+                    .set_colors(self.workspace.web_colors(data, tab.url()));
+            }
+        }
+    }
+
     pub fn prepare_pages(&mut self) {
         self.markers.borrow_mut().clear();
         self.shell_gets.retain(|id, url| {
@@ -300,6 +311,8 @@ impl MugiApp {
                 url,
             )?
         };
+        host.set_web_passwords(!self.workspace.disable_web_passwords);
+        host.set_colors(self.workspace.web_colors(&self.workspace, url));
         if self.shell_gets.remove(&id).as_deref() == Some(url) {
             host.arm_get(url);
         }
@@ -418,6 +431,9 @@ impl MugiApp {
                             }
                             Event::Changed => {
                                 if let Ok((url, title)) = page.host.address_title() {
+                                    if let Some(data) = this.workspace.data.get(&page.space) {
+                                        page.host.set_colors(this.workspace.web_colors(data, &url));
+                                    }
                                     if url.starts_with("http://") || url.starts_with("https://") {
                                         if let Some(tab) = this
                                             .workspace

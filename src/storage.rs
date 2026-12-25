@@ -28,6 +28,10 @@ pub fn needs_setup() -> bool {
             .is_some_and(|i| i.preferences.onboarding)
 }
 pub fn root() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if exe.with_file_name("Mugi.portable").try_exists()? {
+        return Ok(exe.with_file_name("Data"));
+    }
     Ok(
         PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA unavailable")?)
             .join("Mugi"),
@@ -41,13 +45,16 @@ pub struct Store {
     icons: HashMap<String, crate::favicons::SavedIcons>,
     index: String,
 }
+pub fn space_dir(root: &std::path::Path, id: &str) -> Result<PathBuf> {
+    ensure!(
+        id.starts_with("space-") && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "invalid space id"
+    );
+    Ok(root.join("spaces").join(id))
+}
 impl Store {
     fn path(&self, id: &str) -> Result<PathBuf> {
-        ensure!(
-            id.starts_with("space-") && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
-            "invalid space id"
-        );
-        Ok(self.root.join("spaces").join(id).join("state.sqlite3"))
+        Ok(space_dir(&self.root, id)?.join("state.sqlite3"))
     }
     pub fn open(root: PathBuf) -> Result<(Self, Workspace)> {
         fs::create_dir_all(&root)?;
@@ -266,6 +273,54 @@ mod tests {
             w.downloads.iter().map(|d| d.status).collect::<Vec<_>>(),
             [Interrupted, Interrupted, Cancelled, Done]
         );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn web_password_preference_is_per_space() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mugi-logins-{}-{}",
+            std::process::id(),
+            crate::workspace::now_ms()
+        ));
+        let (mut store, mut w) = Store::open(root.clone())?;
+        let first = w.current.clone();
+        assert!(!w.disable_web_passwords);
+        w.disable_web_passwords = true;
+        w.create_space("B".into(), SpaceIcon::Box);
+        store.save(&w)?;
+        let (_, w) = Store::open(root.clone())?;
+        assert!(!w.disable_web_passwords);
+        assert!(w.data[&first].disable_web_passwords);
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn appearance_follows_app_with_space_specific_exceptions() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mugi-colors-{}-{}",
+            std::process::id(),
+            crate::workspace::now_ms()
+        ));
+        let (mut store, mut w) = Store::open(root.clone())?;
+        let first = w.current.clone();
+        let url = "https://EXAMPLE.org/article";
+        assert!(w.web_colors(&w, url).adaptive);
+        w.dark_exceptions.insert("example.org".into());
+        assert!(w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
+        assert!(w.web_colors(&w, "https://sub.example.org").adaptive);
+        w.create_space("B".into(), SpaceIcon::Box);
+        store.save(&w)?;
+        let (_, mut w) = Store::open(root.clone())?;
+        assert!(w.web_colors(&w, url).adaptive);
+        assert!(!w.web_colors(&w.data[&first], url).adaptive);
+        w.preferences.native_colors_only = true;
+        assert!(w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
+        w.preferences.native_colors_only = false;
+        w.theme = ThemeMode::Light;
+        assert!(!w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
         fs::remove_dir_all(root)?;
         Ok(())
     }

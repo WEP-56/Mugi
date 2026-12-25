@@ -59,7 +59,7 @@ try:
         data=json.loads(db.execute('SELECT body FROM session').fetchone()[0])[1]
         assert len(data['visits'])==1 and len(data['bookmarks'])==1
     click(20,24);capture('menu');click(75,205);capture('settings')
-    click(width/2-100,height/2-96);capture('settings-import')
+    click(width/2-145,height/2-135);capture('settings-import')
 finally:stop()
 
 with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
@@ -78,7 +78,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
         time.sleep(.6)
         for full in [False, True]:
             click(20,24); click(75,205); capture('replay-settings')
-            click(width/2+160,height/2+145); capture('replay')
+            click(width/2+160,height/2+185); capture('replay')
             if full:
                 click(width/2-240,height/2+46); capture('replay-space')
                 for _ in range(5): click(width-60,height-36)

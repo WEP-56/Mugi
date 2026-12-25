@@ -1,0 +1,55 @@
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check tag and Rust toolchain
+        run: |
+          $manifest = cargo metadata --no-deps --locked --format-version 1 | ConvertFrom-Json
+          $version = $manifest.packages[0].version
+          if ($env:GITHUB_REF_NAME -cnotmatch '^v(\d+\.\d+\.\d+)(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$' -or $Matches[1] -ne $version) {
+            throw "Expected v$version or v$version-<prerelease>"
+          }
+          rustc -Vv
+
+      - name: Test and build Windows x64
+        run: |
+          cargo test --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo build --release --locked
+
+      - name: Build Setup and Portable
+        run: |
+          $compiler = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $compiler -MaximumRetryCount 3
+          if ((Get-FileHash $compiler).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') {
+            throw 'Inno Setup checksum mismatch'
+          }
+          $install = Start-Process -FilePath $compiler -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /DIR="C:\InnoSetup"' -Wait -PassThru -WindowStyle Hidden
+          if ($install.ExitCode) { throw "Inno Setup installation failed ($($install.ExitCode))" }
+          ./packaging/package.ps1 -Tag $env:GITHUB_REF_NAME -Iscc 'C:\InnoSetup\ISCC.exe'
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $base = "target/dist/Mugi-$tag-windows-x64"
+          $options = if ($tag.Contains('-')) { @('--prerelease', '--latest=false') } else { @('--latest') }
+          gh release create $tag "$base-Setup.exe" "$base-Portable.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --title "Mugi $tag" --notes-from-tag @options

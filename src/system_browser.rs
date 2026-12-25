@@ -15,6 +15,19 @@ use windows::{
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
 const PROG: &str = "Mugi.BrowserURL";
+pub const OTHER_COPY: &str = "Mugi（其他位置）";
+
+fn open_command(path: &str) -> String {
+    format!(r#""{path}" "%1""#)
+}
+
+fn registered_here(command: &str) -> bool {
+    std::env::current_exe().is_ok_and(|exe| {
+        exe.to_str()
+            .is_some_and(|path| command.eq_ignore_ascii_case(&open_command(path)))
+    })
+}
+
 fn choice(scheme: &str) -> String {
     let id: String = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(format!(
@@ -23,7 +36,17 @@ fn choice(scheme: &str) -> String {
         .and_then(|k| k.get_value("ProgId"))
         .unwrap_or_default();
     if id == PROG {
-        return "Mugi".into();
+        // Setup and portable copies share the ProgID, but only one receives links.
+        let command: String = RegKey::predef(HKEY_CURRENT_USER)
+            .open_subkey(format!(r"Software\Classes\{PROG}\shell\open\command"))
+            .and_then(|k| k.get_value(""))
+            .unwrap_or_default();
+        return if registered_here(&command) {
+            "Mugi"
+        } else {
+            OTHER_COPY
+        }
+        .into();
     }
     for (prefix, name) in [
         ("LinoBrowser", "Lino"),
@@ -56,7 +79,7 @@ pub fn register() -> Result<()> {
     let caps = r"Software\Clients\StartMenuInternet\Mugi\Capabilities";
     let set = |key: &str, name: &str, value: &str| hk.create_subkey(key)?.0.set_value(name, &value);
     let icon = format!(r#""{path}",0"#);
-    let command = format!(r#""{path}" "%1""#);
+    let command = open_command(path);
     for (base, title, cmd) in [
         (
             r"Software\Clients\StartMenuInternet\Mugi".to_string(),
@@ -144,6 +167,14 @@ pub fn launches() -> Result<Option<async_channel::Receiver<String>>> {
     });
     Ok(Some(rx))
 }
+#[test]
+fn default_browser_is_bound_to_the_registered_copy() {
+    let exe = std::env::current_exe().unwrap();
+    assert!(registered_here(&open_command(exe.to_str().unwrap())));
+    assert!(!registered_here(&open_command(r"C:\Another copy\mugi.exe")));
+    assert!(!registered_here(""));
+}
+
 #[test]
 fn only_web_links() {
     assert!(web_url("file:///C:/test").is_none());
