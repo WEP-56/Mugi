@@ -17,6 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 0 # Keep annotated tags for release notes.
           persist-credentials: false
 
       - name: Check tag and Rust toolchain
@@ -52,4 +53,4 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $base = "target/dist/Mugi-$tag-windows-x64"
           [string[]]$options = if ($tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
-          gh release create $tag "$base-Setup.exe" "$base-Portable.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --title "Mugi $tag" --notes-from-tag @options
+          gh release create $tag "$base-Setup.exe" "$base-Portable.zip" --verify-tag --title "Mugi $tag" --notes-from-tag @options
