@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 216" width="1120" height="216" role="img" aria-labelledby="title">
+  <title id="title">Mugi — Browser for Windows</title>
+  <defs>
+    <pattern id="grid" width="24" height="24" x="8" y="12" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#30353a" stroke-width="1.4"/>
+    </pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="M-1 1L1-1M0 8L8 0M7 9L9 7" stroke="#42484f"/>
+    </pattern>
+  </defs>
+  <path fill="#15181b" d="M0 0H1120V216H0Z"/>
+  <path fill="url(#grid)" d="M416 0H1120V216H416Z"/>
+  <path stroke="#687077" d="M416 0V216M403 36H416M403 180H416M410 60H416M410 84H416M410 108H416M410 132H416M410 156H416"/>
+  <g transform="translate(48 37) scale(3.8)" fill="#eef1f3">
+    <path fill-rule="evenodd" d="M1 18.2 3.1 3.4Q3.6 .3 6 2.7L12.1 10.3 19 2.6Q21.3 .3 21.6 3.6L22.6 18.1Q22.7 20.5 20.1 20.5Q17.8 20.5 17.7 18.3L17.3 10.9 13.4 15.5Q11.8 17.3 10.3 15.5L6.9 11 6 18.5Q5.7 20.7 3.2 20.5Q.8 20.5 1 18.2Z M4.9 4.7 4.5 8.4 7.3 7.7Z M19.6 4.7 17 7.7 19.8 8.4Z"/>
+    <path fill="none" stroke="#eef1f3" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round" d="M27.1 9.6 26.7 15.2C26.4 20.6 34.5 19.2 34.9 14.5M35.3 9.5 34.7 18.3M49.9 9.6 49.3 19.2C49 24.5 44.3 25.8 40.4 23.6M49.6 12.2C48.4 7.3 41.1 8.6 40.9 14.2S48.7 19.2 49.5 14.3M56.9 9.8 56.3 16.4Q56 18.8 59.2 18.6"/>
+    <circle cx="57.3" cy="3.8" r="2.55"/>
+    <path d="M59 16.4C64.8 16.9 64.2 13.9 63.7 11.3C62.9 7.5 64.2 4.5 67.4 4.1C70.9 3.7 71.9 7.6 69.8 8.1C68 8.6 67.3 6.9 66.8 8.9C66.3 11.5 71.1 21.3 59 20.8Z"/>
+  </g>
+  <path fill="#ff693b" d="M52 163H65V176H52Z"/>
+  <text x="81" y="176" fill="#c7cdd1" font-family="Consolas, monospace" font-size="17" letter-spacing="3">BROWSER FOR WINDOWS</text>
+  <g stroke="#858f98" fill="none">
+    <path d="M458 36H470M464 30V42M458 180H470M464 174V186M1062 36H1074M1068 30V42M1062 180H1074M1068 174V186"/>
+    <path stroke-dasharray="4 5" d="M464 108H1068M768 0V216"/>
+  </g>
+  <g fill="#15181b" stroke-width="1.6">
+    <rect x="572" y="28" width="292" height="124" rx="5" stroke="#68737d"/>
+    <rect x="579" y="35" width="277" height="109" fill="url(#hatch)"/>
+    <rect x="622" y="46" width="292" height="124" rx="5" stroke="#a1aab1"/>
+    <path stroke="#68737d" d="M622 67H672M632 56H647M632 79H662M632 89H655M632 99H660"/>
+    <rect x="672" y="64" width="292" height="124" rx="5" stroke="#eef1f3"/>
+    <path stroke="#a1aab1" d="M672 85H964M682 74H700M706 74H713M763 74H873M683 99H717M683 109H705M683 119H711M683 129H701"/>
+    <path stroke="#ff693b" stroke-width="3" d="M683 175H692M889.5 136.5H913.5M901.5 124.5V148.5"/>
+    <rect x="730" y="93" width="109" height="87" rx="3" stroke="#a1aab1" fill="url(#hatch)"/>
+    <rect x="847" y="93" width="109" height="87" rx="3" stroke="#ff693b" fill="#ff693b" fill-opacity=".08"/>
+  </g>
+</svg>
