@@ -53,4 +53,4 @@ cargo build --release --locked
 
 ---
 
-<sub><a href="docs/TODO.md">开发进度</a>　/　参考与致谢　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">浏览器图标</a></sub>
+<sub><a href="LICENSE">MIT License</a>　/　<a href="docs/TODO.md">开发进度</a>　/　参考与致谢　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">浏览器图标</a></sub>
