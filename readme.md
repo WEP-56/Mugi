@@ -8,7 +8,7 @@
     <td width="50%"><samp>02 / LIGHT</samp></td>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/mugi-dark.gif" width="100%" alt="深色模式下的音乐播放与侧栏控制" title="🐈‍⬛" /></td>
+    <td valign="top"><img src="docs/mugi-dark.gif" width="94%" alt="深色模式下的音乐播放与侧栏控制" title="🐈‍⬛" /></td>
     <td valign="top"><img src="docs/mugi-light.gif" width="100%" alt="浅色模式下的网页滚动与垂直标签栏" title="🐈" /></td>
   </tr>
 </table>
@@ -45,9 +45,11 @@ cargo build --release --locked
     └── webview\             # 站点数据
 ```
 
-<sub>🐾</sub>
+
 
 </details>
+
+<sub> 🐱 🐈 🐈‍⬛ 🐾 😺 😸 😹 😻 😼 😽 🙀 😿 😾🐈ฅ^•ﻌ•^ฅ  ฅ^•ω•^ฅ  (=^･ω･^=)(=^ ◡ ^=)  /ᐠ｡ꞈ｡ᐟ\  /ᐠ - ˕ -マ </sub>
 
 ---
 
