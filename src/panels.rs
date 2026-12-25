@@ -1,0 +1,2051 @@
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Pixels, Point,
+    SharedString, Window, deferred, div, prelude::*, px,
+};
+
+use crate::MugiApp;
+use crate::components::{kbd_badge, menu_switch, site_mark, space_mark, tool_button, ui_icon};
+use crate::sites::{SiteIcon, domain, icon_for, parse_address, search_url};
+use crate::theme::{LayoutMetrics, Theme, ThemeMode};
+use crate::workspace::{ALL_SPACE_ICONS, Placement, SpaceIcon, ToolbarMode, relative_time};
+use crate::{BookmarkOpenTarget, CommandMode, MenuKind, Panel, SHORTCUTS};
+
+type MenuCallback = Rc<dyn Fn(&mut MugiApp, &mut Window, &mut Context<MugiApp>)>;
+
+#[derive(Clone)]
+enum MenuIcon {
+    Ui(&'static str),
+    Site(SiteIcon),
+    Space(SpaceIcon),
+}
+
+struct MenuAction {
+    icon: MenuIcon,
+    label: String,
+    key_hint: Option<&'static str>,
+    next: bool,
+    checked: Option<bool>,
+    run: MenuCallback,
+}
+
+impl MenuAction {
+    fn ui(
+        icon: &'static str,
+        label: impl Into<String>,
+        run: impl Fn(&mut MugiApp, &mut Window, &mut Context<MugiApp>) + 'static,
+    ) -> Self {
+        Self {
+            icon: MenuIcon::Ui(icon),
+            label: label.into(),
+            key_hint: None,
+            next: false,
+            checked: None,
+            run: Rc::new(run),
+        }
+    }
+
+    fn key(mut self, hint: &'static str) -> Self {
+        self.key_hint = Some(hint);
+        self
+    }
+
+    fn with_next(mut self) -> Self {
+        self.next = true;
+        self
+    }
+
+    fn with_checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+        self
+    }
+}
+
+fn render_menu_icon(icon: &MenuIcon, color: gpui::Hsla) -> AnyElement {
+    match icon {
+        MenuIcon::Ui(path) => ui_icon(path, 16.0, color).into_any_element(),
+        MenuIcon::Site(site) => site_mark(*site, 16.0, color).into_any_element(),
+        MenuIcon::Space(space) => space_mark(*space, 16.0, color).into_any_element(),
+    }
+}
+
+impl MugiApp {
+    pub(crate) fn render_overlays(
+        &mut self,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut layers = Vec::new();
+
+        if let Some(panel) = self.panel.clone() {
+            let backdrop = match &panel {
+                Panel::Menu { .. } | Panel::Archive => gpui::hsla(0.0, 0.0, 0.0, 0.0),
+                _ => theme.backdrop,
+            };
+            let is_menu = matches!(panel, Panel::Menu { .. });
+            let is_command = matches!(panel, Panel::Command { .. });
+            let is_archive = matches!(panel, Panel::Archive);
+
+            let content: AnyElement = match panel {
+                Panel::Menu { kind, point, id } => {
+                    self.render_action_menu(kind, point, id.as_deref(), theme, m, window, cx)
+                }
+                Panel::Command { mode, folder } => {
+                    self.render_command_panel(mode, folder.as_deref(), theme, m, cx)
+                }
+                Panel::BookmarkEditor { item_id, parent_id } => {
+                    self.render_bookmark_editor(item_id.as_deref(), &parent_id, theme, m, cx)
+                }
+                Panel::Archive => self.render_archive_panel(theme, m, cx),
+                Panel::SpaceEditor { id } => self.render_space_editor(id.as_deref(), theme, m, cx),
+                Panel::Shortcuts => self.render_shortcuts_dialog(theme, m, cx),
+                Panel::DeleteSpace => self.render_confirm_dialog(true, theme, m, cx),
+                Panel::ClearArchive => self.render_confirm_dialog(false, theme, m, cx),
+            };
+
+            let mut layer = div()
+                .id("panel-overlay-layer")
+                .absolute()
+                .inset_0()
+                .bg(backdrop)
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.close_panel(cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|this, _: &MouseDownEvent, _w, cx| {
+                        this.close_panel(cx);
+                    }),
+                );
+
+            if is_menu {
+                layer = layer.child(content);
+            } else if is_command {
+                let top_pad = (m.height * 0.22).min(240.0).max(48.0);
+                layer = layer
+                    .flex()
+                    .justify_center()
+                    .items_start()
+                    .pt(px(top_pad))
+                    .px(px(12.0))
+                    .child(content);
+            } else if is_archive {
+                let bottom_pad = (m.height * 0.07).min(58.0).max(16.0);
+                layer = layer
+                    .flex()
+                    .justify_start()
+                    .items_end()
+                    .pl(px(12.0))
+                    .pb(px(bottom_pad))
+                    .child(content);
+            } else {
+                layer = layer
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .p(px(12.0))
+                    .child(content);
+            }
+
+            layers.push(deferred(layer).with_priority(1).into_any_element());
+        }
+
+        if let Some(notice) = self.notice.clone() {
+            let ink = theme.ink;
+            let surface = theme.surface;
+            let frame = theme.frame;
+            let toast = div()
+                .id("toast-layer")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(26.0))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("toast-pill")
+                        .child(self.overlay_marker(9., ink))
+                        .px(px(18.0))
+                        .py(px(10.0))
+                        .rounded(px(9.0))
+                        .bg(ink)
+                        .text_color(surface)
+                        .text_size(px(13.0))
+                        .shadow(theme.float_shadow())
+                        .flex()
+                        .items_center()
+                        .gap(px(12.0))
+                        .occlude()
+                        .child(notice.text.clone())
+                        .when(notice.undo_snapshot.is_some(), |d| {
+                            d.child(
+                                div()
+                                    .id("toast-undo-btn")
+                                    .px(px(8.0))
+                                    .py(px(3.0))
+                                    .rounded(px(5.0))
+                                    .bg(surface)
+                                    .text_color(ink)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .hover(move |s| s.bg(frame))
+                                    .child("撤销")
+                                    .child(ui_icon("icons/ui/rotate-ccw.svg", 14.0, ink))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                        this.undo_notice(cx);
+                                    })),
+                            )
+                        }),
+                );
+            layers.push(deferred(toast).with_priority(2).into_any_element());
+        }
+
+        layers
+    }
+
+    fn render_action_menu(
+        &self,
+        kind: MenuKind,
+        point: Point<Pixels>,
+        target_id: Option<&str>,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let actions = self.build_menu_actions(kind, point, target_id, m, window);
+        let menu_w: f32 = 246.0_f32.min((m.width - 20.0).max(180.0));
+        let est_h: f32 = (actions.len() as f32 * 36.0 + 12.0).min(m.height - 20.0);
+        let left = f32::from(point.x).clamp(10.0, (m.width - menu_w - 10.0).max(10.0));
+        let top = f32::from(point.y).clamp(10.0, (m.height - est_h - 10.0).max(10.0));
+
+        let frame = theme.frame;
+        let ink = theme.ink;
+        let muted = theme.muted;
+
+        let mut list = div()
+            .id("action-menu-popup")
+            .child(self.overlay_marker(12., theme.surface))
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(menu_w))
+            .max_h(px((m.height - 20.0).max(120.0)))
+            .p(px(6.0))
+            .rounded(px(12.0))
+            .bg(theme.surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        for (idx, item) in actions.into_iter().enumerate() {
+            let run = item.run;
+            let next_arrow = item.next;
+            let checked = item.checked;
+            let key_hint = item.key_hint;
+            list = list.child(
+                div()
+                    .id(SharedString::from(format!("menu-item-{idx}")))
+                    .w_full()
+                    .h(px(36.0))
+                    .px(px(11.0))
+                    .rounded(px(7.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(11.0))
+                    .text_size(px(13.5))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(frame))
+                    .child(render_menu_icon(&item.icon, ink))
+                    .child(div().flex_1().min_w_0().truncate().child(item.label))
+                    .when_some(key_hint, |d, hint| d.child(kbd_badge(hint, muted)))
+                    .when(next_arrow, |d| {
+                        d.child(ui_icon("icons/ui/chevron-right.svg", 15.0, muted))
+                    })
+                    .when_some(checked, |d, state| d.child(menu_switch(state, theme)))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.close_panel(cx);
+                        run(this, window, cx);
+                    })),
+            );
+        }
+
+        list.into_any_element()
+    }
+
+    fn build_menu_actions(
+        &self,
+        kind: MenuKind,
+        point: Point<Pixels>,
+        target_id: Option<&str>,
+        m: &LayoutMetrics,
+        window: &Window,
+    ) -> Vec<MenuAction> {
+        let space = self.workspace.current_space();
+        let active = self.workspace.active_tab();
+        let sidebar_visible = if m.narrow {
+            self.peek
+        } else {
+            self.sidebar_open
+        };
+        let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
+        let split_on = space.split.is_some();
+
+        let new_tab = || {
+            MenuAction::ui("icons/ui/plus.svg", "新建标签页", |this, w, cx| {
+                this.open_command(CommandMode::New, None, w, cx);
+            })
+            .key("Ctrl T")
+        };
+        let new_bookmark = || {
+            MenuAction::ui("icons/ui/star.svg", "添加收藏", |this, w, cx| {
+                this.open_bookmark_editor(None, "bm-root", None, None, w, cx);
+            })
+        };
+        let new_bm_folder = || {
+            MenuAction::ui(
+                "icons/ui/folder-plus.svg",
+                "新建收藏文件夹",
+                |this, w, cx| {
+                    this.new_bookmark_folder("bm-root", w, cx);
+                },
+            )
+        };
+        let new_folder = || {
+            MenuAction::ui(
+                "icons/ui/folder-plus.svg",
+                "新建固定文件夹",
+                |this, w, cx| {
+                    this.new_pinned_folder(w, cx);
+                },
+            )
+        };
+        let new_space = || {
+            MenuAction::ui("icons/ui/circle-plus.svg", "新建空间", |this, w, cx| {
+                this.open_space_editor(None, w, cx);
+            })
+        };
+        let toolbar_toggle = || {
+            MenuAction::ui(
+                if sidebar_toolbar {
+                    "icons/ui/panel-top-open.svg"
+                } else {
+                    "icons/ui/panel-top-close.svg"
+                },
+                if sidebar_toolbar {
+                    "将工具栏移至顶部"
+                } else {
+                    "将工具栏移至左侧栏"
+                },
+                |this, _w, cx| this.toggle_toolbar_mode(cx),
+            )
+            .key("Ctrl Shift B")
+        };
+        let sidebar_toggle = || {
+            MenuAction::ui(
+                "icons/ui/panel-left.svg",
+                if sidebar_visible {
+                    "收起侧边栏"
+                } else {
+                    "展开侧边栏"
+                },
+                |this, _w, cx| this.toggle_sidebar(cx),
+            )
+            .key("Ctrl S")
+        };
+        let archive_item = || {
+            MenuAction::ui(
+                "icons/ui/archive.svg",
+                "已归档的标签页",
+                |this, w, cx| {
+                    this.open_archive(w, cx);
+                },
+            )
+            .key("Ctrl H")
+        };
+        let split_item = |tab_id: Option<String>| {
+            let active_id = active.map(|t| t.id.clone());
+            MenuAction::ui(
+                "icons/ui/columns-2.svg",
+                if split_on {
+                    "退出分屏"
+                } else {
+                    "分屏浏览"
+                },
+                move |this, w, cx| {
+                    if this.workspace.current_space().split.is_none() {
+                        if let (Some(tid), Some(aid)) = (tab_id.as_deref(), active_id.as_deref()) {
+                            if tid != aid {
+                                this.select_tab(tid, true, cx);
+                                return;
+                            }
+                        }
+                    }
+                    this.toggle_split_view(w, cx);
+                },
+            )
+        };
+
+        match kind {
+            MenuKind::Toolbar => vec![toolbar_toggle(), sidebar_toggle(), new_tab()],
+            MenuKind::App => {
+                let dark = self.workspace.theme == ThemeMode::Dark;
+                let mut items = vec![
+                    new_tab(),
+                    new_bookmark(),
+                    new_bm_folder(),
+                    new_space(),
+                    MenuAction::ui("icons/ui/moon.svg", "深色模式", |this, _w, cx| {
+                        this.toggle_theme(cx);
+                    })
+                    .with_checked(dark),
+                    toolbar_toggle(),
+                    sidebar_toggle(),
+                ];
+                if active.is_some() {
+                    items.push(split_item(None));
+                }
+                items.push(archive_item());
+                items.push(MenuAction::ui(
+                    "icons/ui/keyboard.svg",
+                    "键盘快捷键",
+                    |this, _w, cx| this.open_shortcuts(cx),
+                ));
+                if sidebar_toolbar {
+                    let maximized = window.is_maximized();
+                    items.push(MenuAction::ui(
+                        if maximized {
+                            "icons/ui/minimize-2.svg"
+                        } else {
+                            "icons/ui/maximize-2.svg"
+                        },
+                        if maximized {
+                            "还原窗口"
+                        } else {
+                            "最大化窗口"
+                        },
+                        |_this, w, _cx| w.zoom_window(),
+                    ));
+                    items.push(MenuAction::ui(
+                        "icons/ui/minus.svg",
+                        "最小化",
+                        |_this, w, _cx| w.minimize_window(),
+                    ));
+                    items.push(MenuAction::ui(
+                        "icons/ui/x.svg",
+                        "关闭窗口",
+                        |_this, w, _cx| w.remove_window(),
+                    ));
+                }
+                items
+            }
+            MenuKind::Add => {
+                let mut items = vec![
+                    new_tab(),
+                    new_bookmark(),
+                    new_bm_folder(),
+                    new_folder(),
+                    new_space(),
+                ];
+                if active.is_some() {
+                    items.push(split_item(None));
+                }
+                items.push(toolbar_toggle());
+                items
+            }
+            MenuKind::BmRoot => vec![
+                new_bookmark(),
+                new_bm_folder(),
+                MenuAction::ui(
+                    "icons/ui/folder-open-outline.svg",
+                    "展开全部文件夹",
+                    |this, _w, cx| {
+                        this.workspace.set_all_bookmark_folders_expanded(true);
+                        cx.notify();
+                    },
+                ),
+                MenuAction::ui(
+                    "icons/ui/folder.svg",
+                    "折叠全部文件夹",
+                    |this, _w, cx| {
+                        this.workspace.set_all_bookmark_folders_expanded(false);
+                        cx.notify();
+                    },
+                ),
+            ],
+            MenuKind::BmFolder => {
+                let Some(id) = target_id else {
+                    return Vec::new();
+                };
+                let Some(folder) = self.workspace.find_bookmark_folder(id) else {
+                    return Vec::new();
+                };
+                let fid = folder.id.clone();
+                let fname = folder.name.clone();
+                let fid_add = fid.clone();
+                let fid_sub = fid.clone();
+                let fid_ren = fid.clone();
+                let fid_ung = fid.clone();
+                let fid_del = fid.clone();
+                vec![
+                    MenuAction::ui("icons/ui/plus.svg", "添加收藏", move |this, w, cx| {
+                        this.open_bookmark_editor(None, &fid_add, None, None, w, cx);
+                    }),
+                    MenuAction::ui(
+                        "icons/ui/folder-plus.svg",
+                        "新建子文件夹",
+                        move |this, w, cx| {
+                            this.new_bookmark_folder(&fid_sub, w, cx);
+                        },
+                    ),
+                    MenuAction::ui("icons/ui/pencil.svg", "重命名", move |this, w, cx| {
+                        this.begin_rename(&fid_ren, &fname, w, cx);
+                    })
+                    .key("F2"),
+                    MenuAction::ui(
+                        "icons/ui/folder-open-outline.svg",
+                        "解散文件夹，保留收藏",
+                        move |this, _w, cx| {
+                            this.workspace.ungroup_bookmark_folder(&fid_ung);
+                            cx.notify();
+                        },
+                    ),
+                    MenuAction::ui(
+                        "icons/ui/trash-2.svg",
+                        "删除文件夹",
+                        move |this, _w, cx| {
+                            this.delete_bookmark(&fid_del, cx);
+                        },
+                    ),
+                ]
+            }
+            MenuKind::BmLink => {
+                let Some(id) = target_id else {
+                    return Vec::new();
+                };
+                let Some(item) = self.workspace.find_bookmark_link(id) else {
+                    return Vec::new();
+                };
+                let parent = self
+                    .workspace
+                    .find_bookmark_parent(id)
+                    .map(|(p, _)| p)
+                    .unwrap_or_else(|| "bm-root".to_string());
+                let is_fav = parent == "bm-favorites";
+                let url_new = item.url.clone();
+                let title_new = item.title.clone();
+                let url_cur = item.url.clone();
+                let title_cur = item.title.clone();
+                let url_split = item.url.clone();
+                let title_split = item.title.clone();
+                let url_pin = item.url.clone();
+                let title_pin = item.title.clone();
+                let id_move = item.id.clone();
+                let id_edit = item.id.clone();
+                let title_edit = item.title.clone();
+                let url_edit = item.url.clone();
+                let parent_edit = parent.clone();
+                let url_copy = item.url.clone();
+                let url_ext = item.url.clone();
+                let id_del = item.id.clone();
+
+                let mut items = vec![MenuAction::ui(
+                    "icons/ui/plus.svg",
+                    "在新标签页打开",
+                    move |this, _w, cx| {
+                        this.open_bookmark(&url_new, Some(&title_new), BookmarkOpenTarget::New, cx);
+                    },
+                )];
+                if active.is_some() {
+                    items.push(MenuAction::ui(
+                        "icons/ui/globe-2.svg",
+                        "在当前标签页打开",
+                        move |this, _w, cx| {
+                            this.open_bookmark(
+                                &url_cur,
+                                Some(&title_cur),
+                                BookmarkOpenTarget::Current,
+                                cx,
+                            );
+                        },
+                    ));
+                    items.push(MenuAction::ui(
+                        "icons/ui/columns-2.svg",
+                        "在分屏中打开",
+                        move |this, _w, cx| {
+                            this.open_bookmark(
+                                &url_split,
+                                Some(&title_split),
+                                BookmarkOpenTarget::Split,
+                                cx,
+                            );
+                        },
+                    ));
+                }
+                items.push(MenuAction::ui(
+                    "icons/ui/pin.svg",
+                    "作为固定标签页打开",
+                    move |this, _w, cx| {
+                        this.open_bookmark(
+                            &url_pin,
+                            Some(&title_pin),
+                            BookmarkOpenTarget::Pinned,
+                            cx,
+                        );
+                    },
+                ));
+                items.push(
+                    MenuAction::ui(
+                        "icons/ui/square-stack.svg",
+                        "移动到",
+                        move |this, _w, cx| {
+                            this.open_menu(MenuKind::BmMove, point, Some(id_move.clone()), cx);
+                        },
+                    )
+                    .with_next(),
+                );
+                items.push(MenuAction::ui(
+                    "icons/ui/pencil.svg",
+                    "编辑收藏",
+                    move |this, w, cx| {
+                        this.open_bookmark_editor(
+                            Some(&id_edit),
+                            &parent_edit,
+                            Some(&title_edit),
+                            Some(&url_edit),
+                            w,
+                            cx,
+                        );
+                    },
+                ));
+                items.push(MenuAction::ui(
+                    "icons/ui/link-2.svg",
+                    "复制链接",
+                    move |this, w, cx| this.copy_text(&url_copy, "链接已复制", w, cx),
+                ));
+                items.push(MenuAction::ui(
+                    "icons/ui/external-link.svg",
+                    "在外部浏览器中打开",
+                    move |_this, _w, cx| cx.open_url(&url_ext),
+                ));
+                items.push(MenuAction::ui(
+                    "icons/ui/trash-2.svg",
+                    if is_fav {
+                        "移出高频收藏并删除"
+                    } else {
+                        "删除收藏"
+                    },
+                    move |this, _w, cx| this.delete_bookmark(&id_del, cx),
+                ));
+                items
+            }
+            MenuKind::BmMove => {
+                let Some(id) = target_id else {
+                    return Vec::new();
+                };
+                let Some((cur_parent, _)) = self.workspace.find_bookmark_parent(id) else {
+                    return Vec::new();
+                };
+                let is_link = self.workspace.find_bookmark_link(id).is_some();
+                let mut items = Vec::new();
+                if is_link && cur_parent != "bm-favorites" && self.workspace.favorites.len() < 8 {
+                    let id_fav = id.to_string();
+                    items.push(MenuAction::ui(
+                        "icons/ui/star.svg",
+                        "高频收藏",
+                        move |this, _w, cx| this.move_bookmark(&id_fav, "bm-favorites", cx),
+                    ));
+                }
+                if cur_parent != "bm-root" {
+                    let id_root = id.to_string();
+                    items.push(MenuAction::ui(
+                        "icons/ui/folder.svg",
+                        "收藏夹根目录",
+                        move |this, _w, cx| this.move_bookmark(&id_root, "bm-root", cx),
+                    ));
+                }
+                for (fid, fname, depth) in self.workspace.list_bookmark_folders() {
+                    if fid == id
+                        || fid == cur_parent
+                        || self.workspace.is_bookmark_descendant(id, &fid)
+                    {
+                        continue;
+                    }
+                    let id_mv = id.to_string();
+                    let dest = fid.clone();
+                    let prefix = "　".repeat(depth.min(3));
+                    items.push(MenuAction::ui(
+                        "icons/ui/folder.svg",
+                        format!("{prefix}{fname}"),
+                        move |this, _w, cx| this.move_bookmark(&id_mv, &dest, cx),
+                    ));
+                }
+                items
+            }
+            MenuKind::Space => {
+                let target = target_id
+                    .and_then(|id| self.workspace.space_by_id(id))
+                    .unwrap_or(space);
+                let is_current = target.id == space.id;
+                let sid_edit = target.id.clone();
+                let sid_switch = target.id.clone();
+                let mut items = vec![MenuAction::ui(
+                    "icons/ui/pencil.svg",
+                    "编辑空间",
+                    move |this, w, cx| this.open_space_editor(Some(&sid_edit), w, cx),
+                )];
+                if is_current {
+                    items.push(new_folder());
+                } else {
+                    items.push(MenuAction {
+                        icon: MenuIcon::Space(target.icon),
+                        label: format!("切换到{}", target.name),
+                        key_hint: None,
+                        next: false,
+                        checked: None,
+                        run: Rc::new(move |this, _w, cx| this.switch_space(&sid_switch, cx)),
+                    });
+                }
+                items.push(new_space());
+                if is_current && !space.today.is_empty() {
+                    items.push(MenuAction::ui(
+                        "icons/ui/archive.svg",
+                        "归档所有临时标签页",
+                        |this, w, cx| this.clear_today(w, cx),
+                    ));
+                }
+                if is_current && self.workspace.spaces.len() > 1 {
+                    items.push(MenuAction::ui(
+                        "icons/ui/trash-2.svg",
+                        "删除空间",
+                        |this, _w, cx| {
+                            this.panel = Some(Panel::DeleteSpace);
+                            cx.notify();
+                        },
+                    ));
+                }
+                items
+            }
+            MenuKind::Folder => {
+                let Some(id) = target_id else {
+                    return Vec::new();
+                };
+                let Some(folder) = self.workspace.folders.get(id) else {
+                    return Vec::new();
+                };
+                let fid_add = folder.id.clone();
+                let fid_ren = folder.id.clone();
+                let fname = folder.name.clone();
+                let fid_ung = folder.id.clone();
+                vec![
+                    MenuAction::ui(
+                        "icons/ui/plus.svg",
+                        "添加固定标签页",
+                        move |this, w, cx| {
+                            this.open_command(CommandMode::New, Some(fid_add.clone()), w, cx);
+                        },
+                    ),
+                    MenuAction::ui("icons/ui/pencil.svg", "重命名", move |this, w, cx| {
+                        this.begin_rename(&fid_ren, &fname, w, cx);
+                    })
+                    .key("F2"),
+                    MenuAction::ui(
+                        "icons/ui/folder-open-outline.svg",
+                        "解散文件夹，保留标签页",
+                        move |this, _w, cx| {
+                            this.workspace.ungroup_folder(&fid_ung);
+                            cx.notify();
+                        },
+                    ),
+                ]
+            }
+            MenuKind::Move => {
+                let Some(id) = target_id else {
+                    return Vec::new();
+                };
+                let location = self.workspace.locate(id);
+                let mut items = Vec::new();
+                if location.as_deref() != Some("today") {
+                    let id_t = id.to_string();
+                    items.push(MenuAction::ui(
+                        "icons/ui/square-stack.svg",
+                        "临时标签页",
+                        move |this, w, cx| {
+                            this.move_tab_item(
+                                &id_t,
+                                Placement {
+                                    list: "today".to_string(),
+                                    index: Some(0),
+                                    space_id: None,
+                                },
+                                w,
+                                cx,
+                            );
+                        },
+                    ));
+                }
+                if location.as_deref() != Some("pinned") {
+                    let id_p = id.to_string();
+                    items.push(MenuAction::ui(
+                        "icons/ui/pin.svg",
+                        "固定标签页",
+                        move |this, w, cx| {
+                            this.move_tab_item(
+                                &id_p,
+                                Placement {
+                                    list: "pinned".to_string(),
+                                    index: None,
+                                    space_id: None,
+                                },
+                                w,
+                                cx,
+                            );
+                        },
+                    ));
+                }
+                for fid in &space.pinned {
+                    if location.as_deref() == Some(fid.as_str()) {
+                        continue;
+                    }
+                    if let Some(folder) = self.workspace.folders.get(fid) {
+                        let id_f = id.to_string();
+                        let dest = fid.clone();
+                        items.push(MenuAction::ui(
+                            "icons/ui/folder.svg",
+                            folder.name.clone(),
+                            move |this, w, cx| {
+                                this.move_tab_item(
+                                    &id_f,
+                                    Placement {
+                                        list: dest.clone(),
+                                        index: None,
+                                        space_id: None,
+                                    },
+                                    w,
+                                    cx,
+                                );
+                            },
+                        ));
+                    }
+                }
+                items
+            }
+            MenuKind::Site | MenuKind::Tab => {
+                let tab = target_id
+                    .and_then(|id| self.workspace.tabs.get(id))
+                    .or(active);
+                let Some(tab) = tab else { return Vec::new() };
+                let url = tab.url().to_string();
+                let tab_id = tab.id.clone();
+                let tab_title = tab.title();
+                let location = self.workspace.locate(&tab_id);
+                let pinned = location.as_deref() != Some("today");
+                let existing_bm = self.workspace.find_bookmark_by_url(&url);
+
+                let url_copy = url.clone();
+                let copy_act =
+                    MenuAction::ui("icons/ui/link-2.svg", "复制链接", move |this, w, cx| {
+                        this.copy_text(&url_copy, "链接已复制", w, cx);
+                    });
+
+                let id_pin = tab_id.clone();
+                let pin_act = MenuAction::ui(
+                    if pinned {
+                        "icons/ui/pin-off.svg"
+                    } else {
+                        "icons/ui/pin.svg"
+                    },
+                    if pinned {
+                        "取消固定"
+                    } else {
+                        "固定标签页"
+                    },
+                    move |this, _w, cx| this.toggle_pin(&id_pin, cx),
+                )
+                .key("Ctrl D");
+
+                let bm_id = existing_bm.as_ref().map(|b| b.id.clone());
+                let bm_title = existing_bm
+                    .as_ref()
+                    .map(|b| b.title.clone())
+                    .unwrap_or_else(|| tab_title.clone());
+                let bm_url = url.clone();
+                let bm_act = MenuAction::ui(
+                    "icons/ui/star.svg",
+                    if existing_bm.is_some() {
+                        "编辑收藏"
+                    } else {
+                        "添加到收藏"
+                    },
+                    move |this, w, cx| {
+                        this.open_bookmark_editor(
+                            bm_id.as_deref(),
+                            "bm-root",
+                            Some(&bm_title),
+                            Some(&bm_url),
+                            w,
+                            cx,
+                        );
+                    },
+                )
+                .key("Ctrl Shift D");
+
+                if kind == MenuKind::Site {
+                    let url_ext = url.clone();
+                    return vec![
+                        copy_act,
+                        bm_act,
+                        pin_act,
+                        toolbar_toggle(),
+                        MenuAction::ui(
+                            "icons/ui/external-link.svg",
+                            "在外部浏览器中打开",
+                            move |_this, _w, cx| cx.open_url(&url_ext),
+                        ),
+                    ];
+                }
+
+                let id_ren = tab_id.clone();
+                let title_ren = tab_title.clone();
+                let id_mv = tab_id.clone();
+                let url_dup = url.clone();
+                let id_arch = tab_id.clone();
+                let home_opt = tab.home.clone().filter(|h| h != &url);
+                let mut items = vec![
+                    pin_act,
+                    MenuAction::ui("icons/ui/pencil.svg", "重命名", move |this, w, cx| {
+                        this.select_tab(&id_ren, false, cx);
+                        this.begin_rename(&id_ren, &title_ren, w, cx);
+                    })
+                    .key("F2"),
+                    bm_act,
+                    MenuAction::ui(
+                        "icons/ui/square-stack.svg",
+                        "移动到",
+                        move |this, _w, cx| {
+                            this.open_menu(MenuKind::Move, point, Some(id_mv.clone()), cx);
+                        },
+                    )
+                    .with_next(),
+                ];
+                if active.is_some() {
+                    items.push(split_item(Some(tab_id.clone())));
+                }
+                items.push(MenuAction::ui(
+                    "icons/ui/copy.svg",
+                    "复制标签页",
+                    move |this, _w, cx| this.go(&url_dup, CommandMode::New, None, None, cx),
+                ));
+                items.push(copy_act);
+                if let Some(home_url) = home_opt {
+                    let id_home = tab_id.clone();
+                    items.push(MenuAction::ui(
+                        "icons/ui/rotate-ccw.svg",
+                        "返回固定网址",
+                        move |this, _w, cx| this.navigate_tab(&id_home, &home_url, cx),
+                    ));
+                }
+                let mut arch = MenuAction::ui(
+                    "icons/ui/archive.svg",
+                    "归档标签页",
+                    move |this, _w, cx| this.close_tab(&id_arch, true, cx),
+                );
+                if !pinned {
+                    arch = arch.key("Ctrl W");
+                }
+                items.push(arch);
+                items
+            }
+            MenuKind::Back | MenuKind::Forward => {
+                let Some(page) = self.live.get(&space.active) else {
+                    return Vec::new();
+                };
+                let generation = page.generation;
+                let history = &page.history;
+                let back = kind == MenuKind::Back;
+                let mut items: Vec<_> = history
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| {
+                        if back {
+                            *i < history.current
+                        } else {
+                            *i > history.current
+                        }
+                    })
+                    .map(|(_, entry)| {
+                        let entry_id = entry.id;
+                        MenuAction {
+                            icon: MenuIcon::Site(icon_for(&entry.url)),
+                            label: if entry.title.is_empty() {
+                                entry.url.clone()
+                            } else {
+                                entry.title.clone()
+                            },
+                            key_hint: None,
+                            next: false,
+                            checked: None,
+                            run: Rc::new(move |this, _, _| {
+                                if let Some(p) = this
+                                    .live
+                                    .get(&this.workspace.current_space().active)
+                                    .filter(|p| p.generation == generation)
+                                {
+                                    let _ = p.host.jump(entry_id);
+                                }
+                            }),
+                        }
+                    })
+                    .collect();
+                if back {
+                    items.reverse();
+                }
+                items.truncate(((m.height - 32.) / 36.) as usize);
+                items
+            }
+        }
+    }
+
+    fn build_command_results(
+        &self,
+        mode: CommandMode,
+        folder: Option<&str>,
+        query_raw: &str,
+    ) -> Vec<(MenuIcon, String, Option<String>, MenuCallback)> {
+        let query = query_raw.trim().to_lowercase();
+        let mut results: Vec<(MenuIcon, String, Option<String>, MenuCallback)> = Vec::new();
+        let folder_owned = folder.map(ToString::to_string);
+
+        if let Some(parsed_url) = parse_address(query_raw) {
+            let label = query_raw.trim().to_string();
+            let f = folder_owned.clone();
+            results.push((
+                MenuIcon::Ui("icons/ui/globe-2.svg"),
+                label,
+                None,
+                Rc::new(move |this, _w, cx| this.go(&parsed_url, mode, f.as_deref(), None, cx)),
+            ));
+            return results;
+        }
+
+        let space = self.workspace.current_space();
+        let ids: Vec<String> = self
+            .workspace
+            .current_tab_ids()
+            .into_iter()
+            .filter(|id| {
+                (id != &space.active || folder.is_some())
+                    && folder
+                        .map(|f| self.workspace.locate(id).as_deref() != Some(f))
+                        .unwrap_or(true)
+            })
+            .collect();
+
+        let matched_tabs: Vec<_> = ids
+            .iter()
+            .filter_map(|id| self.workspace.tabs.get(id))
+            .filter(|tab| {
+                if query.is_empty() {
+                    return true;
+                }
+                format!("{} {}", tab.title(), domain(tab.url()))
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .collect();
+
+        let tab_limit = if query.is_empty() { 5 } else { 4 };
+        for tab in matched_tabs.iter().take(tab_limit) {
+            let tid = tab.id.clone();
+            let turl = tab.url().to_string();
+            let f = folder_owned.clone();
+            let icon = icon_for(tab.home.as_deref().unwrap_or_else(|| tab.url()));
+            results.push((
+                MenuIcon::Site(icon),
+                tab.title(),
+                Some(domain(tab.url())),
+                Rc::new(move |this, _w, cx| {
+                    if f.is_some() {
+                        this.go(&turl, mode, f.as_deref(), None, cx);
+                    } else {
+                        this.select_tab(&tid, mode == CommandMode::Split, cx);
+                    }
+                }),
+            ));
+        }
+
+        if !query.is_empty() {
+            for (item, group) in self
+                .workspace
+                .all_bookmarks()
+                .into_iter()
+                .filter(|(item, group)| {
+                    format!("{} {} {}", item.title, domain(&item.url), group)
+                        .to_lowercase()
+                        .contains(&query)
+                })
+                .take(3)
+            {
+                let url = item.url.clone();
+                let title = item.title.clone();
+                let f = folder_owned.clone();
+                let icon = icon_for(&item.url);
+                results.push((
+                    MenuIcon::Site(icon),
+                    item.title,
+                    Some(group),
+                    Rc::new(move |this, _w, cx| {
+                        if f.is_some() {
+                            this.go(&url, mode, f.as_deref(), None, cx);
+                        } else {
+                            let target = if mode == CommandMode::Split {
+                                BookmarkOpenTarget::Split
+                            } else {
+                                BookmarkOpenTarget::New
+                            };
+                            this.open_bookmark(&url, Some(&title), target, cx);
+                        }
+                    }),
+                ));
+            }
+
+            if mode == CommandMode::New && folder.is_none() {
+                let top_mode = self.workspace.toolbar_mode == ToolbarMode::Top;
+                let mut commands: Vec<(MenuIcon, String, MenuCallback)> = vec![
+                    (
+                        MenuIcon::Ui(if top_mode {
+                            "icons/ui/panel-top-close.svg"
+                        } else {
+                            "icons/ui/panel-top-open.svg"
+                        }),
+                        if top_mode {
+                            "将工具栏移至左侧栏".to_string()
+                        } else {
+                            "将工具栏移至顶部".to_string()
+                        },
+                        Rc::new(|this, _w, cx| this.toggle_toolbar_mode(cx)),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/star.svg"),
+                        "添加收藏".to_string(),
+                        Rc::new(|this, w, cx| {
+                            this.open_bookmark_editor(None, "bm-root", None, None, w, cx);
+                        }),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/folder-plus.svg"),
+                        "新建收藏文件夹".to_string(),
+                        Rc::new(|this, w, cx| this.new_bookmark_folder("bm-root", w, cx)),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/folder-plus.svg"),
+                        "新建固定文件夹".to_string(),
+                        Rc::new(|this, w, cx| this.new_pinned_folder(w, cx)),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/circle-plus.svg"),
+                        "新建空间".to_string(),
+                        Rc::new(|this, w, cx| this.open_space_editor(None, w, cx)),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/archive.svg"),
+                        "已归档的标签页".to_string(),
+                        Rc::new(|this, w, cx| this.open_archive(w, cx)),
+                    ),
+                    (
+                        MenuIcon::Ui("icons/ui/panel-left.svg"),
+                        "切换侧边栏".to_string(),
+                        Rc::new(|this, _w, cx| this.toggle_sidebar(cx)),
+                    ),
+                ];
+                for s in &self.workspace.spaces {
+                    if s.id != self.workspace.current {
+                        let sid = s.id.clone();
+                        commands.push((
+                            MenuIcon::Space(s.icon),
+                            format!("切换到{}", s.name),
+                            Rc::new(move |this, _w, cx| this.switch_space(&sid, cx)),
+                        ));
+                    }
+                }
+                for (icon, label, cb) in commands {
+                    if label.to_lowercase().contains(&query) {
+                        results.push((icon, label, None, cb));
+                    }
+                }
+            }
+
+            let search_target = search_url(query_raw);
+            let f = folder_owned;
+            results.push((
+                MenuIcon::Ui("icons/ui/search.svg"),
+                format!("搜索“{}”", query_raw.trim()),
+                None,
+                Rc::new(move |this, _w, cx| {
+                    this.go(&search_target, mode, f.as_deref(), None, cx);
+                }),
+            ));
+        }
+
+        results
+    }
+
+    pub(crate) fn command_result_count(
+        &self,
+        mode: CommandMode,
+        folder: Option<&str>,
+        query_raw: &str,
+    ) -> usize {
+        self.build_command_results(mode, folder, query_raw).len()
+    }
+
+    pub(crate) fn run_command_result(
+        &mut self,
+        mode: CommandMode,
+        folder: Option<&str>,
+        query_raw: &str,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let results = self.build_command_results(mode, folder, query_raw);
+        if let Some((_, _, _, run)) = results.into_iter().nth(index) {
+            self.close_panel(cx);
+            run(self, window, cx);
+        }
+    }
+
+    fn render_command_panel(
+        &self,
+        mode: CommandMode,
+        folder: Option<&str>,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let query_raw = self.command_input.read(cx).value().to_string();
+        let results = self.build_command_results(mode, folder, &query_raw);
+        let selected = if results.is_empty() {
+            0
+        } else {
+            self.command_index.min(results.len() - 1)
+        };
+        let panel_w = 564.0_f32.min((m.width - 24.0).max(260.0));
+        let max_list_h = (m.height * 0.72 - 74.0).max(120.0);
+        let lead_icon = if mode == CommandMode::Split {
+            "icons/ui/columns-2.svg"
+        } else {
+            "icons/ui/search.svg"
+        };
+        let ink = theme.ink;
+        let muted = theme.muted;
+        let frame = theme.frame;
+
+        let mut list = div().flex().flex_col().w_full();
+        for (i, (icon, label, detail, run)) in results.into_iter().enumerate() {
+            let is_sel = i == selected;
+            let mut row = div()
+                .id(SharedString::from(format!("cmd-result-{i}")))
+                .w_full()
+                .h(px(43.0))
+                .px(px(11.0))
+                .rounded(px(7.0))
+                .flex()
+                .items_center()
+                .gap(px(12.0))
+                .cursor_pointer()
+                .text_size(px(14.0))
+                .child(
+                    div()
+                        .w(px(18.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(render_menu_icon(&icon, ink)),
+                )
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .when_some(detail, |d, det| {
+                    d.child(
+                        div()
+                            .max_w(px(panel_w * 0.38))
+                            .truncate()
+                            .text_size(px(12.0))
+                            .text_color(muted)
+                            .child(det),
+                    )
+                })
+                .when(is_sel, |d| {
+                    d.child(ui_icon("icons/ui/corner-down-left.svg", 16.0, muted))
+                })
+                .on_hover(cx.listener(move |this, hovered: &bool, _w, cx| {
+                    if *hovered && this.command_index != i {
+                        this.command_index = i;
+                        cx.notify();
+                    }
+                }))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.close_panel(cx);
+                    run(this, window, cx);
+                }));
+            if is_sel {
+                row = row.bg(frame);
+            } else {
+                row = row.hover(move |s| s.bg(frame));
+            }
+            list = list.child(row);
+        }
+
+        div()
+            .id("command-panel-popup")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(panel_w))
+            .p(px(7.0))
+            .rounded(px(12.0))
+            .bg(theme.surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .h(px(54.0))
+                    .pl(px(12.0))
+                    .pr(px(5.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(ui_icon(lead_icon, 20.0, muted))
+                    .child(self.command_input.clone())
+                    .child(
+                        tool_button(
+                            "cmd-close-btn",
+                            32.0,
+                            7.0,
+                            muted,
+                            ink,
+                            theme.hover,
+                            false,
+                            false,
+                        )
+                        .child(ui_icon("icons/ui/x.svg", 17.0, muted))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.close_panel(cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .id("command-suggestions-scroll")
+                    .w_full()
+                    .max_h(px(max_list_h))
+                    .overflow_y_scroll()
+                    .track_scroll(&self.command_scroll)
+                    .child(list),
+            )
+            .into_any_element()
+    }
+
+    fn render_bookmark_editor(
+        &self,
+        item_id: Option<&str>,
+        _parent_id: &str,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let existing = item_id.and_then(|id| self.workspace.find_bookmark_link(id));
+        let existing_parent = item_id
+            .and_then(|id| self.workspace.find_bookmark_parent(id))
+            .map(|(p, _)| p);
+        let can_favorite = existing_parent.as_deref() == Some("bm-favorites")
+            || self.workspace.favorites.len() < 8;
+        let heading = if existing.is_some() {
+            "编辑收藏"
+        } else {
+            "添加收藏"
+        };
+        let dialog_w = 370.0_f32.min((m.width - 24.0).max(260.0));
+        let raw_url_non_empty = !self.bm_url_input.read(cx).value().trim().is_empty();
+
+        let mut dest_options: Vec<(String, String)> = Vec::new();
+        if can_favorite {
+            dest_options.push(("bm-favorites".to_string(), "高频收藏".to_string()));
+        }
+        dest_options.push(("bm-root".to_string(), "收藏夹根目录".to_string()));
+        for (fid, fname, depth) in self.workspace.list_bookmark_folders() {
+            let prefix = "　".repeat(depth.min(3));
+            dest_options.push((fid, format!("{prefix}{fname}")));
+        }
+        let current_dest_label = dest_options
+            .iter()
+            .find(|(id, _)| id == &self.bm_parent_draft)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| "收藏夹根目录".to_string());
+
+        let ink = theme.ink;
+        let muted = theme.muted;
+        let surface = theme.surface;
+        let frame = theme.frame;
+        let item_id_save = item_id.map(ToString::to_string);
+
+        let mut save_btn = div()
+            .id("bm-save-btn")
+            .px(px(17.0))
+            .py(px(9.0))
+            .rounded(px(7.0))
+            .bg(ink)
+            .text_color(surface)
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .child("保存");
+        if raw_url_non_empty {
+            save_btn = save_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(muted))
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.save_bookmark_editor(item_id_save.as_deref(), window, cx);
+                }));
+        } else {
+            save_btn = save_btn.opacity(0.28);
+        }
+
+        div()
+            .id("bookmark-editor-dialog")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(dialog_w))
+            .p(px(23.0))
+            .rounded(px(12.0))
+            .bg(surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(heading),
+            )
+            .child(div().mt(px(19.0)).child(self.bm_title_input.clone()))
+            .child(div().mt(px(10.0)).child(self.bm_url_input.clone()))
+            .when_some(self.bm_error.clone(), |d, err| {
+                d.child(
+                    div()
+                        .mt(px(6.0))
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.danger)
+                        .child(err),
+                )
+            })
+            .child(
+                div()
+                    .id("bm-folder-picker-btn")
+                    .mt(px(10.0))
+                    .h(px(38.0))
+                    .px(px(12.0))
+                    .rounded(px(7.0))
+                    .bg(frame)
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .text_size(px(13.5))
+                    .child(div().truncate().child(current_dest_label))
+                    .child(ui_icon("icons/ui/chevron-down.svg", 15.0, muted))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                        this.bm_folder_picker_open = !this.bm_folder_picker_open;
+                        cx.notify();
+                    })),
+            )
+            .when(self.bm_folder_picker_open, |d| {
+                let mut opts = div()
+                    .id("bm-folder-picker-list")
+                    .mt(px(6.0))
+                    .p(px(4.0))
+                    .rounded(px(8.0))
+                    .bg(frame)
+                    .max_h(px(150.0))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0));
+                for (idx, (oid, olabel)) in dest_options.into_iter().enumerate() {
+                    let active_opt = oid == self.bm_parent_draft;
+                    let oid_sel = oid.clone();
+                    opts = opts.child(
+                        div()
+                            .id(SharedString::from(format!("bm-dest-opt-{idx}")))
+                            .h(px(30.0))
+                            .px(px(10.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(13.0))
+                            .when(active_opt, |el| {
+                                el.bg(surface).font_weight(FontWeight::MEDIUM)
+                            })
+                            .when(!active_opt, |el| el.hover(move |s| s.bg(surface)))
+                            .child(olabel)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                this.bm_parent_draft = oid_sel.clone();
+                                this.bm_folder_picker_open = false;
+                                cx.notify();
+                            })),
+                    );
+                }
+                d.child(opts)
+            })
+            .child(
+                div()
+                    .mt(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .when_some(existing.map(|b| b.id), |d, del_id| {
+                        d.child(
+                            div()
+                                .id("bm-delete-btn")
+                                .px(px(14.0))
+                                .py(px(9.0))
+                                .rounded(px(7.0))
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(frame))
+                                .child("删除")
+                                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                    this.delete_bookmark(&del_id, cx);
+                                })),
+                        )
+                        .child(div().flex_1())
+                    })
+                    .child(
+                        div()
+                            .id("bm-cancel-btn")
+                            .px(px(17.0))
+                            .py(px(9.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(frame))
+                            .child("取消")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.close_panel(cx);
+                            })),
+                    )
+                    .child(save_btn),
+            )
+            .into_any_element()
+    }
+
+    fn render_archive_panel(
+        &self,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let query = self
+            .archive_search_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_lowercase();
+        let filtered: Vec<_> = self
+            .workspace
+            .archive
+            .iter()
+            .filter(|entry| {
+                if query.is_empty() {
+                    return true;
+                }
+                format!("{} {}", entry.tab.title(), domain(entry.tab.url()))
+                    .to_lowercase()
+                    .contains(&query)
+            })
+            .collect();
+
+        let has_archive = !self.workspace.archive.is_empty();
+        let panel_w = 350.0_f32.min((m.width - 24.0).max(260.0));
+        let max_h = (m.height * 0.86).min(550.0).max(200.0);
+        let ink = theme.ink;
+        let muted = theme.muted;
+        let frame = theme.frame;
+
+        let mut list = div().flex().flex_col().w_full();
+        if filtered.is_empty() {
+            list = list.child(
+                div()
+                    .py(px(36.0))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(13.0))
+                    .text_color(muted)
+                    .child(if query.is_empty() {
+                        "暂无已归档的标签页"
+                    } else {
+                        "没有找到匹配的标签页"
+                    }),
+            );
+        } else {
+            for entry in filtered {
+                let tid = entry.tab.id.clone();
+                let title = entry.tab.title();
+                let icon = icon_for(entry.tab.home.as_deref().unwrap_or_else(|| entry.tab.url()));
+                let ts = relative_time(entry.time_ms);
+                list = list.child(
+                    div()
+                        .id(SharedString::from(format!("archive-item-{tid}")))
+                        .w_full()
+                        .h(px(39.0))
+                        .px(px(11.0))
+                        .rounded(px(7.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(11.0))
+                        .cursor_pointer()
+                        .text_size(px(13.5))
+                        .hover(move |s| s.bg(frame))
+                        .child(site_mark(icon, 16.0, ink))
+                        .child(div().flex_1().min_w_0().truncate().child(title))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.0))
+                                .text_color(muted)
+                                .child(ts),
+                        )
+                        .child(ui_icon("icons/ui/rotate-ccw.svg", 15.0, muted))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.restore_tab(Some(&tid), cx);
+                        })),
+                );
+            }
+        }
+
+        div()
+            .id("archive-panel-popup")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(panel_w))
+            .max_h(px(max_h))
+            .pt(px(16.0))
+            .px(px(9.0))
+            .pb(px(9.0))
+            .rounded(px(12.0))
+            .bg(theme.surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .pl(px(10.0))
+                    .pr(px(4.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("已归档的标签页"),
+                    )
+                    .child(
+                        tool_button(
+                            "archive-close-btn",
+                            32.0,
+                            7.0,
+                            muted,
+                            ink,
+                            theme.hover,
+                            false,
+                            false,
+                        )
+                        .child(ui_icon("icons/ui/x.svg", 18.0, muted))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.close_panel(cx);
+                            },
+                        )),
+                    ),
+            )
+            .when(has_archive, |d| {
+                d.child(
+                    div()
+                        .mx(px(5.0))
+                        .my(px(12.0))
+                        .px(px(10.0))
+                        .h(px(36.0))
+                        .rounded(px(7.0))
+                        .bg(frame)
+                        .flex()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(ui_icon("icons/ui/search.svg", 16.0, muted))
+                        .child(self.archive_search_input.clone()),
+                )
+            })
+            .child(
+                div()
+                    .id("archive-list-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&self.archive_scroll)
+                    .child(list),
+            )
+            .when(has_archive, |d| {
+                d.child(
+                    div().w_full().flex().justify_end().mt(px(10.0)).child(
+                        div()
+                            .id("archive-clear-btn")
+                            .px(px(9.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .text_size(px(12.0))
+                            .text_color(muted)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(frame))
+                            .child("清空归档")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.panel = Some(Panel::ClearArchive);
+                                cx.notify();
+                            })),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn render_space_editor(
+        &self,
+        id: Option<&str>,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let existing = id.and_then(|sid| self.workspace.space_by_id(sid));
+        let heading = if existing.is_some() {
+            "编辑空间"
+        } else {
+            "新建空间"
+        };
+        let submit_label = if existing.is_some() {
+            "保存"
+        } else {
+            "创建"
+        };
+        let can_submit = !self.space_name_input.read(cx).value().trim().is_empty();
+        let dialog_w = 370.0_f32.min((m.width - 24.0).max(260.0));
+        let ink = theme.ink;
+        let muted = theme.muted;
+        let surface = theme.surface;
+        let frame = theme.frame;
+        let hover_bg = theme.hover;
+        let id_save = id.map(ToString::to_string);
+
+        let mut save_btn = div()
+            .id("space-save-btn")
+            .px(px(17.0))
+            .py(px(9.0))
+            .rounded(px(7.0))
+            .bg(ink)
+            .text_color(surface)
+            .text_size(px(13.0))
+            .font_weight(FontWeight::MEDIUM)
+            .child(submit_label);
+        if can_submit {
+            save_btn = save_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(muted))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                    this.save_space_editor(id_save.as_deref(), cx);
+                }));
+        } else {
+            save_btn = save_btn.opacity(0.28);
+        }
+
+        div()
+            .id("space-editor-dialog")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(dialog_w))
+            .p(px(23.0))
+            .rounded(px(12.0))
+            .bg(surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(heading),
+            )
+            .child(div().mt(px(19.0)).child(self.space_name_input.clone()))
+            .child(
+                div()
+                    .mt(px(15.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(3.0))
+                    .children(ALL_SPACE_ICONS.iter().map(|&icon| {
+                        let selected = self.space_icon_draft == icon;
+                        let mut btn = div()
+                            .id(SharedString::from(format!("space-icon-{icon:?}")))
+                            .w(px(32.0))
+                            .h(px(32.0))
+                            .rounded(px(7.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .child(space_mark(icon, 17.0, if selected { surface } else { ink }));
+                        if selected {
+                            btn = btn.bg(ink);
+                        } else {
+                            btn = btn.hover(move |s| s.bg(hover_bg));
+                        }
+                        btn.on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            this.space_icon_draft = icon;
+                            cx.notify();
+                        }))
+                    })),
+            )
+            .child(
+                div()
+                    .mt(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .id("space-cancel-btn")
+                            .px(px(17.0))
+                            .py(px(9.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(frame))
+                            .child("取消")
+                            .on_click(cx.listener(|this, _: &ClickEvent, _w, cx| {
+                                this.close_panel(cx);
+                            })),
+                    )
+                    .child(save_btn),
+            )
+            .into_any_element()
+    }
+
+    fn render_shortcuts_dialog(
+        &self,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let dialog_w = 370.0_f32.min((m.width - 24.0).max(260.0));
+        let ink = theme.ink;
+        let muted = theme.muted;
+
+        let mut rows = div().flex().flex_col().w_full();
+        for (label, keys) in SHORTCUTS {
+            rows = rows.child(
+                div()
+                    .min_h(px(34.0))
+                    .pr(px(5.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(13.0))
+                    .child(*label)
+                    .child(kbd_badge(*keys, muted)),
+            );
+        }
+
+        div()
+            .id("shortcuts-dialog")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(dialog_w))
+            .p(px(23.0))
+            .rounded(px(12.0))
+            .bg(theme.surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .mb(px(12.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(16.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("键盘快捷键"),
+                    )
+                    .child(
+                        tool_button(
+                            "shortcuts-close-btn",
+                            32.0,
+                            7.0,
+                            muted,
+                            ink,
+                            theme.hover,
+                            false,
+                            false,
+                        )
+                        .child(ui_icon("icons/ui/x.svg", 18.0, muted))
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _w, cx| {
+                                this.close_panel(cx);
+                            },
+                        )),
+                    ),
+            )
+            .child(rows)
+            .into_any_element()
+    }
+
+    fn render_confirm_dialog(
+        &self,
+        deleting_space: bool,
+        theme: &Theme,
+        m: &LayoutMetrics,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let dialog_w = 370.0_f32.min((m.width - 24.0).max(260.0));
+        let title = if deleting_space {
+            format!("删除“{}”？", self.workspace.current_space().name)
+        } else {
+            "清空归档？".to_string()
+        };
+        let body = if deleting_space {
+            "此空间的标签、收藏和归档将从列表移除，其他空间不受影响。本地数据目录暂时保留。"
+        } else {
+            "清空后将无法再恢复这些标签页。"
+        };
+        let confirm_label = if deleting_space {
+            "删除空间"
+        } else {
+            "清空归档"
+        };
+        let ink = theme.ink;
+        let muted = theme.muted;
+        let surface = theme.surface;
+        let frame = theme.frame;
+
+        div()
+            .id("confirm-dialog")
+            .child(self.overlay_marker(12., theme.surface))
+            .w(px(dialog_w))
+            .p(px(23.0))
+            .rounded(px(12.0))
+            .bg(surface)
+            .text_color(ink)
+            .shadow(theme.float_shadow())
+            .flex()
+            .flex_col()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .my(px(12.0))
+                    .text_size(px(14.0))
+                    .line_height(px(22.0))
+                    .text_color(muted)
+                    .child(body),
+            )
+            .child(
+                div()
+                    .mt(px(14.0))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .id("confirm-cancel-btn")
+                            .px(px(17.0))
+                            .py(px(9.0))
+                            .rounded(px(7.0))
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(frame))
+                            .child("取消")
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                if deleting_space {
+                                    this.close_panel(cx);
+                                } else {
+                                    this.panel = Some(Panel::Archive);
+                                    cx.notify();
+                                }
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("confirm-ok-btn")
+                            .px(px(17.0))
+                            .py(px(9.0))
+                            .rounded(px(7.0))
+                            .bg(ink)
+                            .text_color(surface)
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(muted))
+                            .child(confirm_label)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                                if deleting_space {
+                                    this.workspace.remove_current_space();
+                                } else {
+                                    this.workspace.archive.clear();
+                                }
+                                this.close_panel(cx);
+                            })),
+                    ),
+            )
+            .into_any_element()
+    }
+}

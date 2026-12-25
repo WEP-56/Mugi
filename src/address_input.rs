@@ -1,20 +1,19 @@
 // Adapted from GPUI 0.3.0 examples/input.rs (Zed Industries).
 // SPDX-License-Identifier: Apache-2.0
-// The editing/composition path remains the upstream GPUI EntityInputHandler,
-// not an HWND Edit control, and is deliberately used for the IME validation.
-#![allow(unused_imports)]
+// Preserves native GPUI EntityInputHandler for Chinese IME composition.
+
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler, Entity,
-    EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, Keystroke, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point,
-    ShapedLine, SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, WindowBounds,
-    WindowOptions, actions, black, div, fill, hsla, opaque_grey, point, prelude::*, px, relative,
-    rgb, rgba, size, white, yellow,
+    App, Bounds, BoxShadow, ClipboardItem, Context, CursorStyle, ElementId, ElementInputHandler,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, Hsla,
+    KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad,
+    Pixels, Point, ShapedLine, SharedString, Style, Subscription, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, div, fill, point, prelude::*, px, relative, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
-use unicode_segmentation::*;
+use crate::theme::Theme;
 
 actions!(
     text_input,
@@ -32,9 +31,132 @@ actions!(
         Paste,
         Cut,
         Copy,
-        Quit,
+        Submit,
+        Escape,
+        ArrowUp,
+        ArrowDown,
     ]
 );
+
+#[derive(Debug, Clone)]
+pub enum InputEvent {
+    Changed(String),
+    Submit(String),
+    Escape,
+    ArrowUp,
+    ArrowDown,
+    Blur,
+}
+
+#[derive(Debug, Clone)]
+pub struct InputStyle {
+    pub font_size: f32,
+    pub line_height: f32,
+    pub height: f32,
+    pub padding_x: f32,
+    pub radius: f32,
+    pub text_color: Hsla,
+    pub placeholder_color: Hsla,
+    pub selection_color: Hsla,
+    pub caret_color: Hsla,
+    pub bg: Option<Hsla>,
+    pub focus_shadow: Option<Vec<BoxShadow>>,
+}
+
+impl InputStyle {
+    pub fn command(theme: &Theme) -> Self {
+        Self {
+            font_size: 18.0,
+            line_height: 26.0,
+            height: 40.0,
+            padding_x: 0.0,
+            radius: 0.0,
+            text_color: theme.ink,
+            placeholder_color: theme.muted,
+            selection_color: theme.selection_bg,
+            caret_color: theme.ink,
+            bg: None,
+            focus_shadow: None,
+        }
+    }
+
+    pub fn dialog(theme: &Theme) -> Self {
+        Self {
+            font_size: 14.0,
+            line_height: 20.0,
+            height: 38.0,
+            padding_x: 12.0,
+            radius: 7.0,
+            text_color: theme.ink,
+            placeholder_color: theme.muted,
+            selection_color: theme.selection_bg,
+            caret_color: theme.ink,
+            bg: Some(theme.frame),
+            focus_shadow: Some(theme.shadow()),
+        }
+    }
+
+    pub fn search(theme: &Theme) -> Self {
+        Self {
+            font_size: 13.0,
+            line_height: 20.0,
+            height: 36.0,
+            padding_x: 0.0,
+            radius: 0.0,
+            text_color: theme.ink,
+            placeholder_color: theme.muted,
+            selection_color: theme.selection_bg,
+            caret_color: theme.ink,
+            bg: None,
+            focus_shadow: None,
+        }
+    }
+
+    pub fn inline_rename(theme: &Theme) -> Self {
+        Self {
+            font_size: 13.5,
+            line_height: 20.0,
+            height: 26.0,
+            padding_x: 6.0,
+            radius: 5.0,
+            text_color: theme.ink,
+            placeholder_color: theme.muted,
+            selection_color: theme.selection_bg,
+            caret_color: theme.ink,
+            bg: Some(theme.frame),
+            focus_shadow: None,
+        }
+    }
+
+    pub fn page_search(theme: &Theme, height: f32, font_size: f32) -> Self {
+        Self {
+            font_size,
+            line_height: font_size * 1.4,
+            height,
+            padding_x: 0.0,
+            radius: 0.0,
+            text_color: theme.ink,
+            placeholder_color: theme.muted,
+            selection_color: theme.selection_bg,
+            caret_color: theme.ink,
+            bg: None,
+            focus_shadow: None,
+        }
+    }
+
+    pub fn apply_theme(&mut self, theme: &Theme, keep_bg: bool) {
+        self.text_color = theme.ink;
+        self.placeholder_color = theme.muted;
+        self.selection_color = theme.selection_bg;
+        self.caret_color = theme.ink;
+        if keep_bg && self.bg.is_some() {
+            self.bg = Some(theme.frame);
+        }
+        if self.focus_shadow.is_some() {
+            self.focus_shadow = Some(theme.shadow());
+        }
+    }
+}
 
 pub struct TextInput {
     focus_handle: FocusHandle,
@@ -46,15 +168,132 @@ pub struct TextInput {
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
-    dark: bool,
+    max_len: Option<usize>,
+    style: InputStyle,
+    _blur_sub: Option<Subscription>,
 }
 
+impl EventEmitter<InputEvent> for TextInput {}
+
 impl TextInput {
+    pub fn new(placeholder: impl Into<SharedString>, style: InputStyle, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+            content: "".into(),
+            placeholder: placeholder.into(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+            max_len: None,
+            style,
+            _blur_sub: None,
+        }
+    }
+
+    pub fn with_blur_tracking(
+        placeholder: impl Into<SharedString>,
+        style: InputStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus_handle = cx.focus_handle();
+        let sub = cx.on_blur(&focus_handle, window, |_this, _window, cx| {
+            cx.emit(InputEvent::Blur);
+        });
+        Self {
+            focus_handle,
+            content: "".into(),
+            placeholder: placeholder.into(),
+            selected_range: 0..0,
+            selection_reversed: false,
+            marked_range: None,
+            last_layout: None,
+            last_bounds: None,
+            is_selecting: false,
+            max_len: None,
+            style,
+            _blur_sub: Some(sub),
+        }
+    }
+
+    pub fn set_max_len(&mut self, max_len: Option<usize>) {
+        self.max_len = max_len;
+    }
+
+    pub fn value(&self) -> &str {
+        self.content.as_ref()
+    }
+
+    pub fn is_composing(&self) -> bool {
+        self.marked_range.is_some()
+    }
+
+    pub fn set_placeholder(&mut self, placeholder: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
+    pub fn update_theme(&mut self, theme: &Theme, cx: &mut Context<Self>) {
+        self.style.apply_theme(theme, true);
+        cx.notify();
+    }
+
+    pub fn set_value(&mut self, value: impl Into<SharedString>, window: &Window, cx: &mut Context<Self>) {
+        let s = value.into();
+        let len = s.len();
+        self.content = s;
+        self.selected_range = len..len;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    pub fn clear(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.set_value("", window, cx);
+    }
+
+    pub fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+    }
+
+    pub fn focus_and_select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus_handle, cx);
+        self.selected_range = 0..self.content.len();
+        self.selection_reversed = false;
+        window.notify_text_selection_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    pub fn bind(cx: &mut App) {
+        cx.bind_keys([
+            KeyBinding::new("backspace", Backspace, Some("TextInput")),
+            KeyBinding::new("delete", Delete, Some("TextInput")),
+            KeyBinding::new("left", Left, Some("TextInput")),
+            KeyBinding::new("right", Right, Some("TextInput")),
+            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
+            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
+            KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
+            KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
+            KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
+            KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
+            KeyBinding::new("home", Home, Some("TextInput")),
+            KeyBinding::new("end", End, Some("TextInput")),
+            KeyBinding::new("enter", Submit, Some("TextInput")),
+            KeyBinding::new("escape", Escape, Some("TextInput")),
+            KeyBinding::new("up", ArrowUp, Some("TextInput")),
+            KeyBinding::new("down", ArrowDown, Some("TextInput")),
+        ]);
+    }
+
     fn left(&mut self, _: &Left, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             self.move_to(self.previous_boundary(self.cursor_offset()), window, cx);
         } else {
-            self.move_to(self.selected_range.start, window, cx)
+            self.move_to(self.selected_range.start, window, cx);
         }
     }
 
@@ -62,7 +301,7 @@ impl TextInput {
         if self.selected_range.is_empty() {
             self.move_to(self.next_boundary(self.selected_range.end), window, cx);
         } else {
-            self.move_to(self.selected_range.end, window, cx)
+            self.move_to(self.selected_range.end, window, cx);
         }
     }
 
@@ -76,7 +315,7 @@ impl TextInput {
 
     fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
-        self.select_to(self.content.len(), window, cx)
+        self.select_to(self.content.len(), window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -91,24 +330,50 @@ impl TextInput {
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {
-                window.play_system_bell();
                 return;
             }
-            self.select_to(prev, window, cx)
+            self.select_to(prev, window, cx);
         }
-        self.replace_text_in_range(None, "", window, cx)
+        self.replace_text_in_range(None, "", window, cx);
     }
 
     fn delete(&mut self, _: &Delete, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             let next = self.next_boundary(self.cursor_offset());
             if self.cursor_offset() == next {
-                window.play_system_bell();
                 return;
             }
-            self.select_to(next, window, cx)
+            self.select_to(next, window, cx);
         }
-        self.replace_text_in_range(None, "", window, cx)
+        self.replace_text_in_range(None, "", window, cx);
+    }
+
+    fn submit(&mut self, _: &Submit, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing() {
+            return;
+        }
+        cx.emit(InputEvent::Submit(self.content.to_string()));
+    }
+
+    fn escape(&mut self, _: &Escape, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing() {
+            return;
+        }
+        cx.emit(InputEvent::Escape);
+    }
+
+    fn arrow_up(&mut self, _: &ArrowUp, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing() {
+            return;
+        }
+        cx.emit(InputEvent::ArrowUp);
+    }
+
+    fn arrow_down(&mut self, _: &ArrowDown, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_composing() {
+            return;
+        }
+        cx.emit(InputEvent::ArrowDown);
     }
 
     fn on_mouse_down(
@@ -122,10 +387,18 @@ impl TextInput {
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
+        if event.click_count >= 2 {
+            self.selected_range = 0..self.content.len();
+            self.selection_reversed = false;
+            window.notify_text_selection_changed(&self.focus_handle);
+            cx.notify();
+            return;
+        }
+
         if event.modifiers.shift {
             self.select_to(self.index_for_mouse_position(event.position), window, cx);
         } else {
-            self.move_to(self.index_for_mouse_position(event.position), window, cx)
+            self.move_to(self.index_for_mouse_position(event.position), window, cx);
         }
     }
 
@@ -155,7 +428,7 @@ impl TextInput {
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
+            self.replace_text_in_range(None, &text.replace(['\r', '\n'], " "), window, cx);
         }
     }
 
@@ -166,20 +439,22 @@ impl TextInput {
             ));
         }
     }
+
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
         if !self.selected_range.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected_range.clone()].to_string(),
             ));
-            self.replace_text_in_range(None, "", window, cx)
+            self.replace_text_in_range(None, "", window, cx);
         }
     }
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        let offset = offset.min(self.content.len());
         self.selected_range = offset..offset;
         self.selection_reversed = false;
         window.notify_text_selection_changed(&self.focus_handle);
-        cx.notify()
+        cx.notify();
     }
 
     fn cursor_offset(&self) -> usize {
@@ -209,23 +484,23 @@ impl TextInput {
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        let offset = offset.min(self.content.len());
         if self.selection_reversed {
-            self.selected_range.start = offset
+            self.selected_range.start = offset;
         } else {
-            self.selected_range.end = offset
-        };
+            self.selected_range.end = offset;
+        }
         if self.selected_range.end < self.selected_range.start {
             self.selection_reversed = !self.selection_reversed;
             self.selected_range = self.selected_range.end..self.selected_range.start;
         }
         window.notify_text_selection_changed(&self.focus_handle);
-        cx.notify()
+        cx.notify();
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
         let mut utf8_offset = 0;
         let mut utf16_count = 0;
-
         for ch in self.content.chars() {
             if utf16_count >= offset {
                 break;
@@ -233,14 +508,12 @@ impl TextInput {
             utf16_count += ch.len_utf16();
             utf8_offset += ch.len_utf8();
         }
-
         utf8_offset
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
         let mut utf16_offset = 0;
         let mut utf8_count = 0;
-
         for ch in self.content.chars() {
             if utf8_count >= offset {
                 break;
@@ -248,7 +521,6 @@ impl TextInput {
             utf8_count += ch.len_utf8();
             utf16_offset += ch.len_utf16();
         }
-
         utf16_offset
     }
 
@@ -273,18 +545,6 @@ impl TextInput {
             .grapheme_indices(true)
             .find_map(|(idx, _)| (idx > offset).then_some(idx))
             .unwrap_or(self.content.len())
-    }
-
-    fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.content = "".into();
-        self.selected_range = 0..0;
-        self.selection_reversed = false;
-        self.marked_range = None;
-        self.last_layout = None;
-        self.last_bounds = None;
-        self.is_selecting = false;
-        window.notify_text_input_changed(&self.focus_handle);
-        cx.notify();
     }
 }
 
@@ -362,14 +622,22 @@ impl EntityInputHandler for TextInput {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
-        self.content =
-            (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
-                .into();
-        self.selected_range = range.start + new_text.len()..range.start + new_text.len();
+        let mut next =
+            self.content[0..range.start].to_owned() + new_text + &self.content[range.end..];
+        let mut new_cursor = range.start + new_text.len();
+        if let Some(limit) = self.max_len {
+            if next.chars().count() > limit {
+                next = next.chars().take(limit).collect();
+                new_cursor = new_cursor.min(next.len());
+            }
+        }
+        self.content = next.into();
+        self.selected_range = new_cursor..new_cursor;
         self.selection_reversed = false;
         self.marked_range.take();
-        
+
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(InputEvent::Changed(self.content.to_string()));
         cx.notify();
     }
 
@@ -397,7 +665,7 @@ impl EntityInputHandler for TextInput {
         }
         let insertion_start_utf16 = self.offset_to_utf16(range.start);
         let inserted_length_utf16 = new_text.encode_utf16().count();
-        
+
         self.selected_range = new_selected_range_utf16
             .map(|selected| {
                 self.range_from_utf16(
@@ -409,6 +677,7 @@ impl EntityInputHandler for TextInput {
         self.selection_reversed = false;
 
         window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(InputEvent::Changed(self.content.to_string()));
         cx.notify();
     }
 
@@ -450,13 +719,12 @@ impl EntityInputHandler for TextInput {
 
     fn character_index_for_point(
         &mut self,
-        point: gpui::Point<Pixels>,
+        point: Point<Pixels>,
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
         let line_point = self.last_bounds?.localize(&point)?;
         let last_layout = self.last_layout.as_ref()?;
-
         if last_layout.text != self.content {
             return None;
         }
@@ -514,11 +782,15 @@ impl Element for TextElement {
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
         let style = window.text_style();
+        let placeholder_color = input.style.placeholder_color;
+        let text_color_cfg = input.style.text_color;
+        let selection_color = input.style.selection_color;
+        let caret_color = input.style.caret_color;
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 0.65, 1.))
+            (input.placeholder.clone(), placeholder_color)
         } else {
-            (content, style.color)
+            (content, text_color_cfg)
         };
 
         let run = TextRun {
@@ -530,13 +802,15 @@ impl Element for TextElement {
             strikethrough: None,
         };
         let runs = if let Some(marked_range) = input.marked_range.as_ref() {
+            let start = marked_range.start.min(display_text.len());
+            let end = marked_range.end.min(display_text.len());
             vec![
                 TextRun {
-                    len: marked_range.start,
+                    len: start,
                     ..run.clone()
                 },
                 TextRun {
-                    len: marked_range.end - marked_range.start,
+                    len: end.saturating_sub(start),
                     underline: Some(UnderlineStyle {
                         color: Some(run.color),
                         thickness: px(1.0),
@@ -545,7 +819,7 @@ impl Element for TextElement {
                     ..run.clone()
                 },
                 TextRun {
-                    len: display_text.len() - marked_range.end,
+                    len: display_text.len().saturating_sub(end),
                     ..run
                 },
             ]
@@ -567,10 +841,10 @@ impl Element for TextElement {
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_pos, bounds.top()),
-                        size(px(2.), bounds.bottom() - bounds.top()),
+                        point(bounds.left() + cursor_pos, bounds.top() + px(1.0)),
+                        size(px(1.5), (bounds.bottom() - bounds.top() - px(2.0)).max(px(10.0))),
                     ),
-                    gpui::blue(),
+                    caret_color,
                 )),
             )
         } else {
@@ -586,7 +860,7 @@ impl Element for TextElement {
                             bounds.bottom(),
                         ),
                     ),
-                    rgba(0x3311ff30),
+                    selection_color,
                 )),
                 None,
             )
@@ -615,18 +889,17 @@ impl Element for TextElement {
             cx,
         );
         if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
+            window.paint_quad(selection);
         }
         let line = prepaint.line.take().unwrap();
-        line.paint(
+        let _ = line.paint(
             bounds.origin,
             window.line_height(),
             gpui::TextAlign::Left,
             None,
             window,
             cx,
-        )
-        .unwrap();
+        );
 
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -642,11 +915,19 @@ impl Element for TextElement {
 }
 
 impl Render for TextInput {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let focused = self.focus_handle.is_focused(window);
+        let mut root = div()
             .flex()
+            .items_center()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .h(px(self.style.height))
+            .px(px(self.style.padding_x))
+            .rounded(px(self.style.radius))
             .key_context("TextInput")
-            .track_focus(&self.focus_handle(cx))
+            .track_focus(&self.focus_handle)
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -661,23 +942,28 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::escape))
+            .on_action(cx.listener(Self::arrow_up))
+            .on_action(cx.listener(Self::arrow_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(if self.dark { rgb(0x303033) } else { rgb(0xf5f5f5) })
-            .text_color(if self.dark { rgb(0xf0f0f1) } else { rgb(0x191919) })
-            .flex_1().min_w_0().overflow_hidden()
-            .line_height(px(23.))
-            .text_size(px(16.))
-            .child(
-                div()
-                    .h(px(33.))
-                    .w_full()
-                    .p(px(4.))
-                    .bg(if self.dark { rgb(0x262629) } else { rgb(0xffffff) }).rounded_md()
-                    .child(TextElement { input: cx.entity() }),
-            )
+            .text_color(self.style.text_color)
+            .text_size(px(self.style.font_size))
+            .line_height(px(self.style.line_height));
+
+        if let Some(bg) = self.style.bg {
+            root = root.bg(bg);
+        }
+        if focused {
+            if let Some(shadow) = &self.style.focus_shadow {
+                root = root.shadow(shadow.clone());
+            }
+        }
+
+        root.child(TextElement { input: cx.entity() })
     }
 }
 
@@ -686,50 +972,3 @@ impl Focusable for TextInput {
         self.focus_handle.clone()
     }
 }
-
-
-impl TextInput {
-    pub fn new(cx: &mut Context<Self>) -> Self {
-        Self {
-            focus_handle: cx.focus_handle(),
-            content: "".into(),
-            placeholder: "URL / Chinese IME test".into(),
-            selected_range: 0..0,
-            selection_reversed: false,
-            marked_range: None,
-            last_layout: None,
-            last_bounds: None,
-            is_selecting: false,
-            dark: true,
-        }
-    }
-    pub fn value(&self) -> &str { self.content.as_ref() }
-    pub fn is_composing(&self) -> bool { self.marked_range.is_some() }
-    pub fn set_value(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.selected_range = 0..self.content.len();
-        self.replace_text_in_range(None, value, window, cx);
-    }
-    pub fn set_dark(&mut self, dark: bool, cx: &mut Context<Self>) {
-        if self.dark != dark {
-            self.dark = dark;
-            cx.notify();
-        }
-    }
-    pub fn bind(cx: &mut App) {
-        cx.bind_keys([
-            KeyBinding::new("backspace", Backspace, Some("TextInput")),
-            KeyBinding::new("delete", Delete, Some("TextInput")),
-            KeyBinding::new("left", Left, Some("TextInput")),
-            KeyBinding::new("right", Right, Some("TextInput")),
-            KeyBinding::new("shift-left", SelectLeft, Some("TextInput")),
-            KeyBinding::new("shift-right", SelectRight, Some("TextInput")),
-            KeyBinding::new("ctrl-a", SelectAll, Some("TextInput")),
-            KeyBinding::new("ctrl-v", Paste, Some("TextInput")),
-            KeyBinding::new("ctrl-c", Copy, Some("TextInput")),
-            KeyBinding::new("ctrl-x", Cut, Some("TextInput")),
-            KeyBinding::new("home", Home, Some("TextInput")),
-            KeyBinding::new("end", End, Some("TextInput")),
-        ]);
-    }
-}
-

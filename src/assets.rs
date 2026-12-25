@@ -8,6 +8,7 @@ const ASSET_PATHS: &[&str] = &[
     "icon.png",
     // Site & brand icons
     "icons/mugi.svg",
+    "icons/mugi-wordmark.svg",
     "icons/forma.svg",
     "icons/arena.svg",
     "icons/awwwards.svg",
@@ -100,6 +101,7 @@ impl AssetSource for MugiAssets {
         let bytes: Option<&'static [u8]> = match path {
             "icon.png" => Some(include_bytes!("../icon.png")),
             // Site & brand icons
+            "icons/mugi-wordmark.svg" => Some(include_bytes!("../assets/icons/mugi-wordmark.svg")),
             "icons/mugi.svg" => Some(include_bytes!("../assets/icons/mugi.svg")),
             "icons/forma.svg" => Some(include_bytes!("../assets/icons/forma.svg")),
             "icons/arena.svg" => Some(include_bytes!("../assets/icons/arena.svg")),
@@ -120,28 +122,50 @@ impl AssetSource for MugiAssets {
             // UI icons
             "icons/ui/archive.svg" => Some(include_bytes!("../assets/icons/ui/archive.svg")),
             "icons/ui/arrow-left.svg" => Some(include_bytes!("../assets/icons/ui/arrow-left.svg")),
-            "icons/ui/arrow-right.svg" => Some(include_bytes!("../assets/icons/ui/arrow-right.svg")),
-            "icons/ui/arrow-up-right.svg" => Some(include_bytes!("../assets/icons/ui/arrow-up-right.svg")),
+            "icons/ui/arrow-right.svg" => {
+                Some(include_bytes!("../assets/icons/ui/arrow-right.svg"))
+            }
+            "icons/ui/arrow-up-right.svg" => {
+                Some(include_bytes!("../assets/icons/ui/arrow-up-right.svg"))
+            }
             "icons/ui/book-open.svg" => Some(include_bytes!("../assets/icons/ui/book-open.svg")),
             "icons/ui/box.svg" => Some(include_bytes!("../assets/icons/ui/box.svg")),
             "icons/ui/briefcase.svg" => Some(include_bytes!("../assets/icons/ui/briefcase.svg")),
             "icons/ui/check.svg" => Some(include_bytes!("../assets/icons/ui/check.svg")),
-            "icons/ui/chevron-down.svg" => Some(include_bytes!("../assets/icons/ui/chevron-down.svg")),
-            "icons/ui/chevron-right.svg" => Some(include_bytes!("../assets/icons/ui/chevron-right.svg")),
+            "icons/ui/chevron-down.svg" => {
+                Some(include_bytes!("../assets/icons/ui/chevron-down.svg"))
+            }
+            "icons/ui/chevron-right.svg" => {
+                Some(include_bytes!("../assets/icons/ui/chevron-right.svg"))
+            }
             "icons/ui/circle.svg" => Some(include_bytes!("../assets/icons/ui/circle.svg")),
-            "icons/ui/circle-plus.svg" => Some(include_bytes!("../assets/icons/ui/circle-plus.svg")),
+            "icons/ui/circle-plus.svg" => {
+                Some(include_bytes!("../assets/icons/ui/circle-plus.svg"))
+            }
             "icons/ui/code-xml.svg" => Some(include_bytes!("../assets/icons/ui/code-xml.svg")),
             "icons/ui/columns-2.svg" => Some(include_bytes!("../assets/icons/ui/columns-2.svg")),
             "icons/ui/copy.svg" => Some(include_bytes!("../assets/icons/ui/copy.svg")),
-            "icons/ui/corner-down-left.svg" => Some(include_bytes!("../assets/icons/ui/corner-down-left.svg")),
+            "icons/ui/corner-down-left.svg" => {
+                Some(include_bytes!("../assets/icons/ui/corner-down-left.svg"))
+            }
             "icons/ui/download.svg" => Some(include_bytes!("../assets/icons/ui/download.svg")),
             "icons/ui/ellipsis.svg" => Some(include_bytes!("../assets/icons/ui/ellipsis.svg")),
-            "icons/ui/external-link.svg" => Some(include_bytes!("../assets/icons/ui/external-link.svg")),
+            "icons/ui/external-link.svg" => {
+                Some(include_bytes!("../assets/icons/ui/external-link.svg"))
+            }
             "icons/ui/folder.svg" => Some(include_bytes!("../assets/icons/ui/folder.svg")),
-            "icons/ui/folder-closed.svg" => Some(include_bytes!("../assets/icons/ui/folder-closed.svg")),
-            "icons/ui/folder-open.svg" => Some(include_bytes!("../assets/icons/ui/folder-open.svg")),
-            "icons/ui/folder-open-outline.svg" => Some(include_bytes!("../assets/icons/ui/folder-open-outline.svg")),
-            "icons/ui/folder-plus.svg" => Some(include_bytes!("../assets/icons/ui/folder-plus.svg")),
+            "icons/ui/folder-closed.svg" => {
+                Some(include_bytes!("../assets/icons/ui/folder-closed.svg"))
+            }
+            "icons/ui/folder-open.svg" => {
+                Some(include_bytes!("../assets/icons/ui/folder-open.svg"))
+            }
+            "icons/ui/folder-open-outline.svg" => {
+                Some(include_bytes!("../assets/icons/ui/folder-open-outline.svg"))
+            }
+            "icons/ui/folder-plus.svg" => {
+                Some(include_bytes!("../assets/icons/ui/folder-plus.svg"))
+            }
             "icons/ui/git-fork.svg" => Some(include_bytes!("../assets/icons/ui/git-fork.svg")),
             "icons/ui/globe-2.svg" => Some(include_bytes!("../assets/icons/ui/globe-2.svg")),
             "icons/ui/house.svg" => Some(include_bytes!("../assets/icons/ui/house.svg")),
@@ -155,8 +179,12 @@ impl AssetSource for MugiAssets {
             "icons/ui/orbit.svg" => Some(include_bytes!("../assets/icons/ui/orbit.svg")),
             "icons/ui/palette.svg" => Some(include_bytes!("../assets/icons/ui/palette.svg")),
             "icons/ui/panel-left.svg" => Some(include_bytes!("../assets/icons/ui/panel-left.svg")),
-            "icons/ui/panel-top-close.svg" => Some(include_bytes!("../assets/icons/ui/panel-top-close.svg")),
-            "icons/ui/panel-top-open.svg" => Some(include_bytes!("../assets/icons/ui/panel-top-open.svg")),
+            "icons/ui/panel-top-close.svg" => {
+                Some(include_bytes!("../assets/icons/ui/panel-top-close.svg"))
+            }
+            "icons/ui/panel-top-open.svg" => {
+                Some(include_bytes!("../assets/icons/ui/panel-top-open.svg"))
+            }
             "icons/ui/pencil.svg" => Some(include_bytes!("../assets/icons/ui/pencil.svg")),
             "icons/ui/pin.svg" => Some(include_bytes!("../assets/icons/ui/pin.svg")),
             "icons/ui/pin-off.svg" => Some(include_bytes!("../assets/icons/ui/pin-off.svg")),
@@ -165,16 +193,26 @@ impl AssetSource for MugiAssets {
             "icons/ui/rotate-cw.svg" => Some(include_bytes!("../assets/icons/ui/rotate-cw.svg")),
             "icons/ui/search.svg" => Some(include_bytes!("../assets/icons/ui/search.svg")),
             "icons/ui/slide-left.svg" => Some(include_bytes!("../assets/icons/ui/slide-left.svg")),
-            "icons/ui/slide-right.svg" => Some(include_bytes!("../assets/icons/ui/slide-right.svg")),
-            "icons/ui/sliders-horizontal.svg" => Some(include_bytes!("../assets/icons/ui/sliders-horizontal.svg")),
-            "icons/ui/square-stack.svg" => Some(include_bytes!("../assets/icons/ui/square-stack.svg")),
+            "icons/ui/slide-right.svg" => {
+                Some(include_bytes!("../assets/icons/ui/slide-right.svg"))
+            }
+            "icons/ui/sliders-horizontal.svg" => {
+                Some(include_bytes!("../assets/icons/ui/sliders-horizontal.svg"))
+            }
+            "icons/ui/square-stack.svg" => {
+                Some(include_bytes!("../assets/icons/ui/square-stack.svg"))
+            }
             "icons/ui/star.svg" => Some(include_bytes!("../assets/icons/ui/star.svg")),
-            "icons/ui/star-filled.svg" => Some(include_bytes!("../assets/icons/ui/star-filled.svg")),
+            "icons/ui/star-filled.svg" => {
+                Some(include_bytes!("../assets/icons/ui/star-filled.svg"))
+            }
             "icons/ui/trash-2.svg" => Some(include_bytes!("../assets/icons/ui/trash-2.svg")),
             "icons/ui/win-close.svg" => Some(include_bytes!("../assets/icons/ui/win-close.svg")),
             "icons/ui/win-max.svg" => Some(include_bytes!("../assets/icons/ui/win-max.svg")),
             "icons/ui/win-min.svg" => Some(include_bytes!("../assets/icons/ui/win-min.svg")),
-            "icons/ui/win-restore.svg" => Some(include_bytes!("../assets/icons/ui/win-restore.svg")),
+            "icons/ui/win-restore.svg" => {
+                Some(include_bytes!("../assets/icons/ui/win-restore.svg"))
+            }
             "icons/ui/x.svg" => Some(include_bytes!("../assets/icons/ui/x.svg")),
             // Photos
             "photos/books.webp" => Some(include_bytes!("../assets/photos/books.webp")),
@@ -184,7 +222,9 @@ impl AssetSource for MugiAssets {
             "photos/mountain.webp" => Some(include_bytes!("../assets/photos/mountain.webp")),
             "photos/shore.webp" => Some(include_bytes!("../assets/photos/shore.webp")),
             "photos/sora.webp" => Some(include_bytes!("../assets/photos/sora.webp")),
-            "photos/sora-vertical.webp" => Some(include_bytes!("../assets/photos/sora-vertical.webp")),
+            "photos/sora-vertical.webp" => {
+                Some(include_bytes!("../assets/photos/sora-vertical.webp"))
+            }
             "photos/vault.webp" => Some(include_bytes!("../assets/photos/vault.webp")),
             _ => None,
         };

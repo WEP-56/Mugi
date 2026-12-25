@@ -1,379 +1,1783 @@
 mod address_input;
 mod assets;
-mod homepage;
+mod browser;
+mod closing;
+mod components;
+mod corners;
+mod drag;
+mod ole;
+mod pages;
+mod panels;
+mod session;
+mod sidebar;
+mod sites;
+mod storage;
+mod theme;
+mod toolbar;
+mod webview;
+mod workspace;
 
-use address_input::TextInput;
+use std::collections::HashMap;
+use std::time::Duration;
+
+use address_input::{InputEvent, InputStyle, TextInput};
 use anyhow::Result;
-use gpui::{actions, canvas, div, img, px, rgb, size, App, Bounds, ClickEvent,
-    Context as GpuiContext, Entity, Focusable, KeyBinding, SharedString, TitlebarOptions,
-    Window, WindowBounds, WindowControlArea, WindowOptions, prelude::*};
+use gpui::{
+    App, Bounds, ClipboardItem, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Size, TitlebarOptions, Window,
+    WindowBounds, WindowOptions, actions, div, prelude::*, px, size,
+};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
-use tracing::{info, warn};
-use webview::WebViewHost;
+use sites::{domain, parse_address, search_url};
+use theme::{FONT_UI, LayoutMetrics, Theme, ThemeMode};
+use tracing::info;
+use url::Url;
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
-    
     System::LibraryLoader::GetModuleHandleW,
-    UI::{HiDpi::GetDpiForWindow, Shell::SetCurrentProcessExplicitAppUserModelID,
-        WindowsAndMessaging::{IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, ICON_BIG, ICON_SMALL, LoadImageW, SendMessageW, WM_SETICON}},
+    UI::{
+        HiDpi::GetDpiForWindow,
+        Shell::SetCurrentProcessExplicitAppUserModelID,
+        WindowsAndMessaging::{
+            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LoadImageW, SendMessageW,
+            WM_SETICON,
+        },
+    },
 };
+use workspace::{Placement, SpaceIcon, ToolbarMode, Workspace};
 
-mod webview;
+actions!(
+    mugi,
+    [
+        Dismiss,
+        ToggleSidebar,
+        ToggleToolbarMode,
+        RestoreClosedTab,
+        OpenCommandNew,
+        OpenCommandAddress,
+        BookmarkCurrent,
+        TogglePinActive,
+        CloseActiveTab,
+        CopyCurrentUrl,
+        ToggleSplit,
+        OpenArchive,
+        RenameActive,
+        ReloadActive,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        ToggleTheme,
+        OpenAppMenu,
+        HistoryBack,
+        HistoryForward,
+        PrevSpace,
+        NextSpace,
+        NextTab,
+        PrevTab,
+        Space1,
+        Space2,
+        Space3,
+        Space4,
+        Space5,
+        Space6,
+        Space7,
+        Space8,
+        Space9,
+        Tab1,
+        Tab2,
+        Tab3,
+        Tab4,
+        Tab5,
+        Tab6,
+        Tab7,
+        Tab8,
+        Tab9,
+    ]
+);
+
+pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("打开命令栏", "Ctrl K"),
+    ("新建标签页", "Ctrl T"),
+    ("编辑网址", "Alt D"),
+    ("显示或隐藏侧边栏", "Ctrl S"),
+    ("切换工具栏位置", "Ctrl Shift B"),
+    ("收藏当前标签页", "Ctrl Shift D"),
+    ("固定或取消固定", "Ctrl D"),
+    ("切换空间", "Alt 1-9"),
+    ("重命名标签或收藏", "F2"),
+    ("复制当前链接", "Ctrl Shift C"),
+    ("分屏浏览", "Ctrl Shift +"),
+    ("恢复标签页", "Ctrl Shift T"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuKind {
+    App,
+    Add,
+    Site,
+    Tab,
+    Folder,
+    Space,
+    Move,
+    Back,
+    Forward,
+    BmRoot,
+    BmLink,
+    BmFolder,
+    BmMove,
+    Toolbar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommandMode {
+    New,
+    Address,
+    Split,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BookmarkOpenTarget {
+    New,
+    Current,
+    Split,
+    Pinned,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeDrag {
+    Sidebar,
+    Split,
+}
+
+#[derive(Debug, Clone)]
+pub enum Panel {
+    Menu {
+        kind: MenuKind,
+        point: Point<Pixels>,
+        id: Option<String>,
+    },
+    Command {
+        mode: CommandMode,
+        folder: Option<String>,
+    },
+    BookmarkEditor {
+        item_id: Option<String>,
+        parent_id: String,
+    },
+    Archive,
+    SpaceEditor {
+        id: Option<String>,
+    },
+    Shortcuts,
+    DeleteSpace,
+    ClearArchive,
+}
+
+#[derive(Debug, Clone)]
+pub struct Notice {
+    pub text: String,
+    pub undo_snapshot: Option<Workspace>,
+}
+
+pub struct MugiApp {
+    drag: drag::DragState,
+    live: HashMap<String, browser::Page>,
+    markers: browser::Markers,
+    generation: u64,
+    closing: bool,
+    displayed_space: String,
+    writer: Option<session::Worker>,
+    save_failed: bool,
+    pending_save: Option<gpui::Task<()>>,
+    pub(crate) focus_handle: FocusHandle,
+    pub(crate) workspace: Workspace,
+    pub(crate) panel: Option<Panel>,
+    pub(crate) editing: Option<String>,
+    pub(crate) notice: Option<Notice>,
+    pub(crate) notice_seq: u64,
+    pub(crate) sidebar_open: bool,
+    pub(crate) peek: bool,
+    pub(crate) saved_sidebar_width: Option<f32>,
+    pub(crate) split_ratio: f32,
+    pub(crate) resizing: Option<ResizeDrag>,
+    pub(crate) caption_corner_hovered: bool,
+    pub(crate) last_viewport: Size<Pixels>,
+    pub(crate) reload_count: u64,
+    // Page-level interactive state
+    pub(crate) forma_last_project: usize,
+    pub(crate) collection_query: String,
+    pub(crate) linear_tasks: [bool; 5],
+    // Scroll handles
+    pub(crate) sidebar_scroll: ScrollHandle,
+    pub(crate) command_scroll: ScrollHandle,
+    pub(crate) archive_scroll: ScrollHandle,
+    pub(crate) page_scrolls: HashMap<String, ScrollHandle>,
+    // Shared text inputs (IME-enabled)
+    pub(crate) inline_input: Entity<TextInput>,
+    pub(crate) command_input: Entity<TextInput>,
+    pub(crate) command_index: usize,
+    pub(crate) bm_title_input: Entity<TextInput>,
+    pub(crate) bm_url_input: Entity<TextInput>,
+    pub(crate) bm_parent_draft: String,
+    pub(crate) bm_error: Option<String>,
+    pub(crate) bm_folder_picker_open: bool,
+    pub(crate) archive_search_input: Entity<TextInput>,
+    pub(crate) space_name_input: Entity<TextInput>,
+    pub(crate) space_icon_draft: SpaceIcon,
+    pub(crate) collection_search_input: Entity<TextInput>,
+    pub(crate) notion_note_input: Entity<TextInput>,
+    pub(crate) chat_input: Entity<TextInput>,
+    pub(crate) google_search_input: Entity<TextInput>,
+}
 
 fn hwnd(window: &Window) -> Result<HWND> {
-    match HasWindowHandle::window_handle(window).map_err(|e| anyhow::anyhow!("Win32 window handle: {e:?}"))?.as_raw() {
+    match HasWindowHandle::window_handle(window)
+        .map_err(|e| anyhow::anyhow!("Win32 window handle: {e:?}"))?
+        .as_raw()
+    {
         RawWindowHandle::Win32(handle) => Ok(HWND(handle.hwnd.get() as *mut _)),
         _ => anyhow::bail!("Mugi requires a Win32 window"),
     }
 }
 
 fn install_window_icon(window: &Window) {
-    let Ok(window_handle) = hwnd(window) else { return };
+    let Ok(window_handle) = hwnd(window) else {
+        return;
+    };
     unsafe {
-        let Ok(module) = GetModuleHandleW(None) else { return };
-        // Resource ID 1 is compiled from icon.ico into the application executable.
+        let Ok(module) = GetModuleHandleW(None) else {
+            return;
+        };
         let resource = windows::core::PCWSTR(1usize as *const u16);
-        let Ok(icon) = LoadImageW(Some(module.into()), resource, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE | LR_SHARED) else { return };
+        let Ok(icon) = LoadImageW(
+            Some(module.into()),
+            resource,
+            IMAGE_ICON,
+            0,
+            0,
+            LR_DEFAULTSIZE | LR_SHARED,
+        ) else {
+            return;
+        };
         let handle = LPARAM(icon.0 as isize);
-        let _ = SendMessageW(window_handle, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(handle));
-        let _ = SendMessageW(window_handle, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(handle));
+        let _ = SendMessageW(
+            window_handle,
+            WM_SETICON,
+            Some(WPARAM(ICON_BIG as usize)),
+            Some(handle),
+        );
+        let _ = SendMessageW(
+            window_handle,
+            WM_SETICON,
+            Some(WPARAM(ICON_SMALL as usize)),
+            Some(handle),
+        );
     }
 }
 
-fn application_directory() -> PathBuf {
-    std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir).join("Mugi")
-}
+impl MugiApp {
+    fn save_session(&mut self) {
+        if let Some(writer) = &self.writer {
+            writer.save(self.workspace.clone());
+        }
+    }
 
-fn tool(label: impl Into<String>, callback: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> impl IntoElement {
-    let label = label.into();
-    div().id(SharedString::from(format!("tool-{label}"))).w(px(34.)).h(px(34.))
-        .flex().justify_center().items_center().rounded_lg().cursor_pointer()
-        .text_color(rgb(0x99999d)).hover(|s| s.bg(rgb(0x49494c)).text_color(rgb(0xf4f4f5)))
-        .child(label).on_click(callback)
-}
-
-fn caption(label: impl Into<String>, area: WindowControlArea) -> impl IntoElement {
-    div().id(SharedString::from(format!("caption-{}", "window"))).w(px(42.)).h(px(48.))
-        .flex().justify_center().items_center().window_control_area(area)
-        .text_color(rgb(0xaaaaad)).hover(|s| s.bg(rgb(0x414145)).text_color(rgb(0xffffff)))
-        .child(label.into())
-}
-
-actions!(mugi, [FocusAddress, Navigate, GoBack, GoForward, Reload, NewTab, ToggleSidebar, ToggleTheme]);
-
-struct MugiWindow {
-    parent: HWND,
-    address: Entity<TextInput>,
-    webview: Option<WebViewHost>,
-    data_dir: PathBuf,
-    url: String,
-    tab_title: String,
-    dark: bool,
-    sidebar: bool,
-    saved: bool,
-    status: String,
-    viewport: Rc<Cell<(i32, i32, i32, i32)>>,
-}
-
-impl MugiWindow {
-    fn new(window: &mut Window, cx: &mut GpuiContext<Self>) -> Self {
-        let parent = hwnd(window).expect("GPUI creates a Win32 HWND");
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         install_window_icon(window);
-        let data_dir = application_directory();
-        let profile = data_dir.join("WebView2");
-        let (webview, status) = match WebViewHost::new_at(parent, profile, "about:blank") {
-            Ok(host) => {
-                if let Err(error) = host.navigate_html(&homepage::render("dark")) {
-                    warn!(%error, "could not load Mugi new tab");
-                }
-                (Some(host), "Mugi 已就绪 · WebView2 正在启动".to_owned())
-            }
-            Err(error) => {
-                warn!(%error, "WebView2 startup failed");
-                (None, format!("网页内核启动失败：{error}"))
-            }
-        };
+        if let Ok(parent) = hwnd(window) {
+            info!(
+                parent = ?parent,
+                dpi = unsafe { GetDpiForWindow(parent) },
+                "Mugi native GPUI frontend started"
+            );
+        }
 
-        info!(parent = ?parent, dpi = unsafe { GetDpiForWindow(parent) }, data = %data_dir.display(), "Mugi preview window started");
-        let address = cx.new(TextInput::new);
         let root_id = Window::window_handle(window).window_id();
         cx.on_window_closed(move |app, id| {
-            if id == root_id { app.quit(); }
-        }).detach();
+            if id == root_id {
+                app.quit();
+            }
+        })
+        .detach();
 
-        cx.spawn_in(window, async move |weak, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(400)).await;
-                let result = weak.update_in(cx, |mugi, _, cx| {
-                    if let Some(host) = &mugi.webview {
-                        mugi.status = host.status();
+        let (store, workspace) = match storage::root().and_then(storage::Store::open) {
+            Ok((db, w)) => (Some(db), w),
+            Err(error) => {
+                tracing::error!(%error,"cannot open session");
+                (None, Workspace::initial())
+            }
+        };
+        let (status, rx) = async_channel::unbounded();
+        let writer = store.and_then(|mut db| {
+            session::Worker::start(move |w| db.save(w), status)
+                .map_err(|error| tracing::error!(%error,"start session writer"))
+                .ok()
+        });
+        cx.spawn(async move |weak, cx| {
+            while let Ok(failed) = rx.recv().await {
+                if weak
+                    .update(cx, |app, cx| {
+                        app.save_failed = failed;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.observe_self(|this, cx| {
+            this.pending_save = Some(cx.spawn(async move |weak, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(350))
+                    .await;
+                let _ = weak.update(cx, |app, _| app.save_session());
+            }));
+        })
+        .detach();
+        cx.on_release(|app, _| {
+            app.save_session();
+            if let Some(writer) = app.writer.take() {
+                writer.finish();
+            }
+        })
+        .detach();
+        let theme = Theme::for_mode(workspace.theme);
+        let focus_handle = cx.focus_handle();
+        window.focus(&focus_handle, cx);
+
+        let inline_input = cx.new(|cx| {
+            let mut input = TextInput::with_blur_tracking(
+                "名称",
+                InputStyle::inline_rename(&theme),
+                window,
+                cx,
+            );
+            input.set_max_len(Some(80));
+            input
+        });
+        let command_input =
+            cx.new(|cx| TextInput::new("搜索或输入网址", InputStyle::command(&theme), cx));
+        let bm_title_input = cx.new(|cx| {
+            let mut input = TextInput::new("名称", InputStyle::dialog(&theme), cx);
+            input.set_max_len(Some(80));
+            input
+        });
+        let bm_url_input =
+            cx.new(|cx| TextInput::new("https://example.com", InputStyle::dialog(&theme), cx));
+        let archive_search_input =
+            cx.new(|cx| TextInput::new("搜索归档", InputStyle::search(&theme), cx));
+        let space_name_input = cx.new(|cx| {
+            let mut input = TextInput::new("空间名称", InputStyle::dialog(&theme), cx);
+            input.set_max_len(Some(28));
+            input
+        });
+        let collection_search_input = cx
+            .new(|cx| TextInput::new("搜索图片", InputStyle::page_search(&theme, 36.0, 14.0), cx));
+        let notion_note_input = cx.new(|cx| {
+            TextInput::new(
+                "继续记录想法…",
+                InputStyle::page_search(&theme, 34.0, 15.0),
+                cx,
+            )
+        });
+        let chat_input = cx.new(|cx| {
+            TextInput::new(
+                "在 ChatGPT 中提问",
+                InputStyle::page_search(&theme, 40.0, 15.0),
+                cx,
+            )
+        });
+        let google_search_input =
+            cx.new(|cx| TextInput::new("搜索", InputStyle::page_search(&theme, 40.0, 15.0), cx));
+
+        // Subscribe to inline rename input
+        cx.subscribe_in(
+            &inline_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Submit(text) => {
+                    if let Some(id) = this.editing.take() {
+                        this.workspace.rename_any(&id, text);
+                    }
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+                InputEvent::Escape => {
+                    this.editing = None;
+                    window.focus(&this.focus_handle, cx);
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    if let Some(id) = this.editing.take() {
+                        let text = this.inline_input.read(cx).value().to_string();
+                        this.workspace.rename_any(&id, &text);
                         cx.notify();
                     }
-                });
-                if result.is_err() { break; }
-            }
-        }).detach();
+                }
+                _ => {}
+            },
+        )
+        .detach();
 
-        Self { parent, address, webview, data_dir, url: "mugi://newtab/".into(),
-            tab_title: "新建标签页".into(), dark: true, sidebar: true, saved: false,
-            status, viewport: Rc::new(Cell::new((0, 0, 1, 1))) }
+        // Subscribe to command palette input
+        cx.subscribe_in(
+            &command_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| {
+                let Some(Panel::Command { mode, folder }) = this.panel.clone() else {
+                    return;
+                };
+                let query = this.command_input.read(cx).value().to_string();
+                match ev {
+                    InputEvent::Changed(_) => {
+                        this.command_index = 0;
+                        cx.notify();
+                    }
+                    InputEvent::ArrowDown => {
+                        let len = this.command_result_count(mode, folder.as_deref(), &query);
+                        if len > 0 {
+                            this.command_index = (this.command_index + 1) % len;
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::ArrowUp => {
+                        let len = this.command_result_count(mode, folder.as_deref(), &query);
+                        if len > 0 {
+                            this.command_index = (this.command_index + len - 1) % len;
+                            cx.notify();
+                        }
+                    }
+                    InputEvent::Submit(_) => {
+                        let idx = this.command_index;
+                        this.run_command_result(mode, folder.as_deref(), &query, idx, window, cx);
+                    }
+                    InputEvent::Escape => {
+                        this.close_panel(cx);
+                        window.focus(&this.focus_handle, cx);
+                        if let Some(host) = this.active_host() {
+                            let _ = host.focus();
+                        }
+                    }
+                    InputEvent::Blur => {}
+                }
+            },
+        )
+        .detach();
+
+        // Subscribe to bookmark editor inputs
+        cx.subscribe_in(
+            &bm_title_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Submit(_) => {
+                    if let Some(Panel::BookmarkEditor { item_id, .. }) = this.panel.clone() {
+                        this.save_bookmark_editor(item_id.as_deref(), window, cx);
+                    }
+                }
+                InputEvent::Escape => {
+                    this.close_panel(cx);
+                    window.focus(&this.focus_handle, cx);
+                }
+                _ => cx.notify(),
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &bm_url_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Changed(_) => {
+                    if this.bm_error.is_some() {
+                        this.bm_error = None;
+                    }
+                    cx.notify();
+                }
+                InputEvent::Submit(_) => {
+                    if let Some(Panel::BookmarkEditor { item_id, .. }) = this.panel.clone() {
+                        this.save_bookmark_editor(item_id.as_deref(), window, cx);
+                    }
+                }
+                InputEvent::Escape => {
+                    this.close_panel(cx);
+                    window.focus(&this.focus_handle, cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        // Subscribe to archive search input
+        cx.subscribe_in(
+            &archive_search_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Changed(_) => cx.notify(),
+                InputEvent::Escape => {
+                    this.close_panel(cx);
+                    window.focus(&this.focus_handle, cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        // Subscribe to space editor input
+        cx.subscribe_in(
+            &space_name_input,
+            window,
+            |this, _ent, ev: &InputEvent, window, cx| match ev {
+                InputEvent::Changed(_) => cx.notify(),
+                InputEvent::Submit(_) => {
+                    if let Some(Panel::SpaceEditor { id }) = this.panel.clone() {
+                        this.save_space_editor(id.as_deref(), cx);
+                        window.focus(&this.focus_handle, cx);
+                    }
+                }
+                InputEvent::Escape => {
+                    this.close_panel(cx);
+                    window.focus(&this.focus_handle, cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
+
+        // Subscribe to page inputs
+        cx.subscribe_in(
+            &collection_search_input,
+            window,
+            |this, _ent, ev: &InputEvent, _w, cx| {
+                if let InputEvent::Changed(text) = ev {
+                    this.collection_query = text.clone();
+                    cx.notify();
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &chat_input,
+            window,
+            |_this, _ent, ev: &InputEvent, _w, cx| match ev {
+                InputEvent::Changed(_) => cx.notify(),
+                InputEvent::Submit(prompt) => {
+                    let trimmed = prompt.trim();
+                    if !trimmed.is_empty() {
+                        let mut target = Url::parse("https://chatgpt.com/").expect("static url");
+                        target.query_pairs_mut().append_pair("q", trimmed);
+                        cx.open_url(target.as_str());
+                    }
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &google_search_input,
+            window,
+            |this, _ent, ev: &InputEvent, _w, cx| {
+                if let InputEvent::Submit(term) = ev {
+                    let trimmed = term.trim();
+                    if !trimmed.is_empty() {
+                        if let Some(aid) = this.workspace.active_tab().map(|t| t.id.clone()) {
+                            this.navigate_tab(&aid, &search_url(trimmed), cx);
+                        }
+                    }
+                }
+            },
+        )
+        .detach();
+
+        Self {
+            focus_handle,
+            workspace,
+            writer,
+            save_failed: false,
+            pending_save: None,
+            drag: Self::init_drop(window, cx),
+            live: Default::default(),
+            markers: Default::default(),
+            generation: 0,
+            closing: false,
+            displayed_space: String::new(),
+            panel: None,
+            editing: None,
+            notice: None,
+            notice_seq: 0,
+            sidebar_open: true,
+            peek: false,
+            saved_sidebar_width: None,
+            split_ratio: 0.5,
+            resizing: None,
+            caption_corner_hovered: false,
+            last_viewport: window.viewport_size(),
+            reload_count: 0,
+            forma_last_project: 0,
+            collection_query: String::new(),
+            linear_tasks: [true, true, false, false, false],
+            sidebar_scroll: ScrollHandle::new(),
+            command_scroll: ScrollHandle::new(),
+            archive_scroll: ScrollHandle::new(),
+            page_scrolls: HashMap::new(),
+            inline_input,
+            command_input,
+            command_index: 0,
+            bm_title_input,
+            bm_url_input,
+            bm_parent_draft: "bm-root".to_string(),
+            bm_error: None,
+            bm_folder_picker_open: false,
+            archive_search_input,
+            space_name_input,
+            space_icon_draft: SpaceIcon::Box,
+            collection_search_input,
+            notion_note_input,
+            chat_input,
+            google_search_input,
+        }
     }
 
-    fn address_text(&self) -> String {
-        if self.url.starts_with("mugi://") { String::new() }
-        else { url::Url::parse(&self.url).map(|url| url.host_str().unwrap_or_default().replace("www.", "")).unwrap_or_default() }
+    fn sync_input_themes(&self, cx: &mut Context<Self>) {
+        let theme = Theme::for_mode(self.workspace.theme);
+        for input in [
+            &self.inline_input,
+            &self.command_input,
+            &self.bm_title_input,
+            &self.bm_url_input,
+            &self.archive_search_input,
+            &self.space_name_input,
+            &self.collection_search_input,
+            &self.notion_note_input,
+            &self.chat_input,
+            &self.google_search_input,
+        ] {
+            input.update(cx, |inp, cx| inp.update_theme(&theme, cx));
+        }
     }
 
-    fn focus_address(&mut self, _: &FocusAddress, window: &mut Window, cx: &mut GpuiContext<Self>) {
-        window.focus(&self.address.focus_handle(cx), cx);
-        self.address.update(cx, |input, cx| input.set_value(&self.url, window, cx));
-        self.address.update(cx, |input, cx| {
-            input.set_dark(self.dark, cx);
+    fn metrics(&self) -> LayoutMetrics {
+        LayoutMetrics::compute(
+            f32::from(self.last_viewport.width),
+            f32::from(self.last_viewport.height),
+            self.workspace.toolbar_mode == ToolbarMode::Sidebar,
+            self.sidebar_open,
+            self.saved_sidebar_width,
+        )
+    }
+
+    pub(crate) fn scroll_for_page(&mut self, tab_id: &str) -> ScrollHandle {
+        self.page_scrolls
+            .entry(tab_id.to_string())
+            .or_insert_with(ScrollHandle::new)
+            .clone()
+    }
+
+    pub(crate) fn show_notice(
+        &mut self,
+        text: impl Into<String>,
+        undo_snapshot: Option<Workspace>,
+        cx: &mut Context<Self>,
+    ) {
+        let has_undo = undo_snapshot.is_some();
+        self.notice_seq += 1;
+        let seq = self.notice_seq;
+        self.notice = Some(Notice {
+            text: text.into(),
+            undo_snapshot,
         });
-        info!("address bar focused");
-    }
-
-    fn navigate(&mut self, _: &Navigate, window: &mut Window, cx: &mut GpuiContext<Self>) {
-        if self.address.read(cx).is_composing() { return; }
-        let text = self.address.read(cx).value().trim().to_owned();
-        self.navigate_to(&text, window, cx);
-    }
-
-    fn navigate_to(&mut self, text: &str, window: &mut Window, cx: &mut GpuiContext<Self>) {
-        if text.is_empty() || text == "mugi://newtab" || text == "mugi://newtab/" {
-            self.url = "mugi://newtab/".into();
-            self.tab_title = "新建标签页".into();
-            if let Some(host) = &self.webview { let _ = host.navigate_html(&homepage::render(if self.dark { "dark" } else { "light" })); }
-            self.status = "已打开新的标签页".into();
-            self.address.update(cx, |input, cx| input.set_value("", window, cx));
-        } else {
-            let target: String = if text.contains(char::is_whitespace) {
-                let mut query = url::Url::parse("https://www.google.com/search").expect("static search URL");
-                query.query_pairs_mut().append_pair("q", text);
-                query.into()
-            } else {
-                let candidate = if text.starts_with("http://") || text.starts_with("https://") { text.to_owned() }
-                    else { format!("https://{text}") };
-                match url::Url::parse(&candidate) {
-                    Ok(url) if matches!(url.scheme(), "http" | "https") && url.host_str().is_some() && url.username().is_empty() && url.password().is_none() => url.into(),
-                    _ => {
-                        let mut query = url::Url::parse("https://www.google.com/search").expect("static search URL");
-                        query.query_pairs_mut().append_pair("q", text);
-                        query.into()
-                    }
+        let dur = Duration::from_millis(if has_undo { 4600 } else { 1700 });
+        cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(dur).await;
+            let _ = weak.update(cx, |this, cx| {
+                if this.notice_seq == seq {
+                    this.notice = None;
+                    cx.notify();
                 }
-            };
-            if let Some(host) = &self.webview {
-                match host.navigate(&target) {
-                    Ok(()) => {
-                        self.url = target.clone();
-                        self.tab_title = url::Url::parse(&target).ok().and_then(|url| url.host_str().map(ToOwned::to_owned)).unwrap_or_else(|| "网页".into());
-                        self.status = format!("正在打开 {}", self.tab_title);
-                    }
-                    Err(error) => self.status = format!("无法打开页面：{error}"),
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub(crate) fn undo_notice(&mut self, cx: &mut Context<Self>) {
+        if let Some(notice) = self.notice.take() {
+            if let Some(snapshot) = notice.undo_snapshot {
+                if snapshot.current != self.workspace.current {
+                    return;
                 }
-            } else { self.status = "WebView2 尚未就绪".into(); }
-            self.address.update(cx, |input, cx| input.set_value(&self.address_text(), window, cx));
+                // Undo belongs to this space. Background navigation must survive it.
+                let current = snapshot.current.clone();
+                *self.workspace.current_space_mut() = snapshot.current_space().clone();
+                self.workspace.data.insert(current, (*snapshot).clone());
+                self.sync_input_themes(cx);
+            }
         }
         cx.notify();
     }
 
-    fn back(&mut self, _: &GoBack, _: &mut Window, cx: &mut GpuiContext<Self>) {
-        if let Some(host) = &self.webview { if let Err(error) = host.go_back() { self.status = error.to_string(); } }
+    pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        self.bm_folder_picker_open = false;
+        self.bm_error = None;
         cx.notify();
     }
 
-    fn forward(&mut self, _: &GoForward, _: &mut Window, cx: &mut GpuiContext<Self>) {
-        if let Some(host) = &self.webview { if let Err(error) = host.go_forward() { self.status = error.to_string(); } }
-        cx.notify();
-    }
-
-    fn refresh(&mut self, _: &Reload, _: &mut Window, cx: &mut GpuiContext<Self>) {
-        if self.url.starts_with("mugi://") {
-            if let Some(host) = &self.webview { let _ = host.navigate_html(&homepage::render(if self.dark { "dark" } else { "light" })); }
-        } else if let Some(host) = &self.webview {
-            if let Err(error) = host.reload() { self.status = error.to_string(); }
+    pub(crate) fn open_menu(
+        &mut self,
+        kind: MenuKind,
+        point: Point<Pixels>,
+        id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(kind, MenuKind::Back | MenuKind::Forward) {
+            if let Some(host) = self.active_host() {
+                let _ = host.read_history();
+            }
         }
+        self.panel = Some(Panel::Menu { kind, point, id });
         cx.notify();
     }
 
-    fn new_tab(&mut self, _: &NewTab, window: &mut Window, cx: &mut GpuiContext<Self>) {
-        self.navigate_to("mugi://newtab/", window, cx);
-    }
-
-    fn toggle_sidebar(&mut self, _: &ToggleSidebar, _: &mut Window, cx: &mut GpuiContext<Self>) {
-        self.sidebar = !self.sidebar;
-        cx.notify();
-    }
-
-    fn toggle_theme(&mut self, _: &ToggleTheme, window: &mut Window, cx: &mut GpuiContext<Self>) {
-        self.dark = !self.dark;
-        self.address.update(cx, |input, cx| input.set_dark(self.dark, cx));
-        if self.url.starts_with("mugi://") {
-            if let Some(host) = &self.webview { let _ = host.navigate_html(&homepage::render(if self.dark { "dark" } else { "light" })); }
+    pub(crate) fn open_command(
+        &mut self,
+        mode: CommandMode,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(host) = self.active_host() {
+            let _ = host.focus_parent();
         }
-        self.status = if self.dark { "已切换至深色模式" } else { "已切换至浅色模式" }.into();
-        window.refresh();
-        cx.notify();
-    }
-}
-
-impl Render for MugiWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut GpuiContext<Self>) -> impl IntoElement {
-        let colors = if self.dark {
-            (0x1b1b1d, 0x252527, 0x373739, 0xf0f0f1, 0xa4a4a8, 0x38383b, 0x46464a)
+        let effective_mode = if self.workspace.active_tab().is_some() {
+            mode
         } else {
-            (0xefefef, 0xefefef, 0xffffff, 0x191919, 0x686868, 0xffffff, 0xe2e2e2)
+            CommandMode::New
         };
-        let (frame, sidebar_color, surface, ink, muted, selected, hover) = colors;
-        let sidebar_on = self.sidebar;
-        let viewport = self.viewport.clone();
-        let webview = self.webview.clone();
-        let dark = self.dark;
-        let device_scale = window.scale_factor();
-        let zoom = canvas(move |bounds, _, _| bounds, move |_, bounds, _, _| {
-            let scale = device_scale;
-            let left = (f32::from(bounds.left()) * scale).round() as i32;
-            let top = (f32::from(bounds.top()) * scale).round() as i32;
-            let right = (f32::from(bounds.right()) * scale).round() as i32;
-            let bottom = (f32::from(bounds.bottom()) * scale).round() as i32;
-            let next = (left, top, (right-left).max(1), (bottom-top).max(1));
-            if viewport.get() != next { viewport.set(next); if let Some(host) = &webview { let _ = host.resize(next.0, next.1, next.2, next.3); } }
-            let _ = dark;
-        }).size_full();
-        let can_go_back = self.webview.as_ref().and_then(|host| host.can_go_back().ok()).unwrap_or(false);
-        let can_go_forward = self.webview.as_ref().and_then(|host| host.can_go_forward().ok()).unwrap_or(false);
-        let active_label = self.tab_title.clone();
-        let active_url = self.address_text();
+        let placeholder = if effective_mode == CommandMode::Split {
+            "选择分屏标签页或输入网址"
+        } else {
+            "搜索或输入网址"
+        };
+        let initial_val = if effective_mode == CommandMode::Address {
+            self.workspace
+                .active_tab()
+                .map(|t| t.url().to_string())
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.command_index = 0;
+        self.panel = Some(Panel::Command {
+            mode: effective_mode,
+            folder,
+        });
+        self.command_input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, cx);
+            input.set_value(initial_val, window, cx);
+            input.focus_and_select_all(window, cx);
+        });
+        cx.notify();
+    }
 
-        div().size_full().flex().flex_col().bg(rgb(frame)).text_color(rgb(ink)).text_size(px(13.))
-            .on_action(cx.listener(Self::focus_address)).on_action(cx.listener(Self::navigate))
-            .on_action(cx.listener(Self::back)).on_action(cx.listener(Self::forward))
-            .on_action(cx.listener(Self::refresh)).on_action(cx.listener(Self::new_tab))
-            .on_action(cx.listener(Self::toggle_sidebar)).on_action(cx.listener(Self::toggle_theme))
-            .child(
-                div().h(px(50.)).flex_none().flex().items_center().bg(rgb(sidebar_color))
-                    .child(div().w(px(255.)).h_full().flex_none().flex().items_center().gap_3().px_4()
-                        .window_control_area(WindowControlArea::Drag)
-                        .child(img("icon.png").size(px(27.)).rounded_md())
-                        .child(div().font_weight(gpui::FontWeight::SEMIBOLD).text_size(px(17.)).child("Mugi"))
-                        .child(div().flex_1().window_control_area(WindowControlArea::Drag))
-                        .child(tool("◧", cx.listener(|m,_,_,cx| {m.sidebar=!m.sidebar;cx.notify()}))))
-                    .child(div().flex_1().min_w_0().h_full().flex().items_center().gap_1().px_2()
-                        .child(tool("←", cx.listener(|m,_,w,cx|m.back(&GoBack,w,cx))))
-                        .child(tool("→", cx.listener(|m,_,w,cx|m.forward(&GoForward,w,cx))))
-                        .child(tool("↻", cx.listener(|m,_,w,cx|m.refresh(&Reload,w,cx))))
-                        .child(div().ml_3().mr_3().h(px(34.)).flex_1().max_w(px(410.)).flex().items_center().gap_2().px_2()
-                            .rounded_lg().bg(rgb(surface))
-                            .child(tool("☷", cx.listener(|m,_,w,cx|m.focus_address(&FocusAddress,w,cx))))
-                            .child(self.address.clone())
-                            .child(div().id("address-domain").flex_none().max_w(px(180.)).overflow_hidden().text_ellipsis().text_color(rgb(muted)).child(if active_url.is_empty(){"".to_owned()}else{active_url}))
-                            .child(tool(if self.saved { "★" } else { "☆" }, cx.listener(|m,_,_,cx| {m.saved=!m.saved;m.status=if m.saved {"已收藏当前页面（本次预览）".into()} else {"已取消收藏".into()};cx.notify()}))))
-                        .child(div().flex_1().min_w_0())
-                        .child(tool("▧", cx.listener(|m,_,_,cx| {m.status="工具栏布局将在后续迭代开放".into();cx.notify()})))
-                        .child(tool("▣", cx.listener(|m,_,w,cx|m.new_tab(&NewTab,w,cx))))
-                        .child(tool("···", cx.listener(|m,_,_,cx| {m.status="Mugi 预览版".into();cx.notify()})))
-                        .child(caption("—",WindowControlArea::Min))
-                        .child(caption(if window.is_maximized(){"❐"}else{"□"},WindowControlArea::Max))
-                        .child(div().id("caption-close").w(px(44.)).h(px(50.)).flex().justify_center().items_center().window_control_area(WindowControlArea::Close).text_color(rgb(muted)).hover(|s|s.bg(rgb(0xc42b1c)).text_color(rgb(0xffffff))).child("×")))
-            )
-            .child(div().flex_1().min_h_0().flex().gap(px(10.)).p(px(10.)).pt_0()
-                .when(sidebar_on, |el| el.child(
-                    div().id("browser-sidebar").w(px(245.)).flex_none().h_full().rounded_xl().flex().flex_col().bg(rgb(sidebar_color)).overflow_hidden()
-                        .child(div().px_3().pt_3().pb_1().flex().gap_2()
-                            .child(favorite("github","GitHub",cx.listener(|m,_,w,cx|m.navigate_to("https://github.com/",w,cx))))
-                            .child(favorite("openai","OpenAI",cx.listener(|m,_,w,cx|m.navigate_to("https://chatgpt.com/",w,cx))))
-                            .child(favorite("figma","Figma",cx.listener(|m,_,w,cx|m.navigate_to("https://www.figma.com/",w,cx))))
-                            .child(favorite("gmail","Gmail",cx.listener(|m,_,w,cx|m.navigate_to("https://mail.google.com/",w,cx)))))
-                        .child(section_heading("收藏夹", muted))
-                        .children([("设计灵感","⌄"),("开发工具","›"),("日常阅读","›")].into_iter().map(|(name,arrow)| sidebar_row(name,arrow,ink,hover,|_,_,_|{})))
-                        .child(div().h(px(8.)).flex_none())
-                        .child(section_heading("固定标签页", muted))
-                        .child(sidebar_link("github","GitHub · Mugi","GitHub",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://github.com/",w,cx))))
-                        .child(sidebar_link("linear","Linear","Linear",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://linear.app/",w,cx))))
-                        .child(div().h(px(9.)).flex_none())
-                        .child(div().px_3().py_2().flex().items_center().justify_between().text_color(rgb(muted))
-                            .child("今日")
-                            .child(div().id("new-tab-inline").px_2().py_1().rounded_md().cursor_pointer().hover(|s|s.bg(rgb(hover)))
-                                .child("＋  新建标签页")
-                                .on_click(cx.listener(|m,_,w,cx|m.new_tab(&NewTab,w,cx)))))
-                        .child(sidebar_link("awwwards","Awwwards","awwwards",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://www.awwwards.com/",w,cx))))
-                        .child(sidebar_link("forma","Forma® Studio","forma",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://forma.studio/",w,cx))))
-                        .child(sidebar_link("unsplash","Unsplash","unsplash",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://unsplash.com/",w,cx))))
-                        .child(sidebar_link("wikipedia","安藤忠雄 · 维基百科","wikipedia",ink,selected,hover,cx.listener(|m,_,w,cx|m.navigate_to("https://zh.wikipedia.org/wiki/安藤忠雄",w,cx))))
-                        .child(div().flex_1().min_h_6())
-                        .child(div().h(px(110.)).flex_none().flex().justify_center().items_center().text_color(rgb(if self.dark {0x7592ad}else{0x587b96})).child(div().text_size(px(19.)).line_height(px(22.)).child(" /\\_/\\\n( o.o )\n > ^ <")))
-                        .child(div().h(px(48.)).flex_none().px_3().flex().items_center().justify_between()
-                            .child(tool("⌂",cx.listener(|m,_,_,cx|{m.status="个人空间".into();cx.notify()})))
-                            .child(tool("▣",cx.listener(|m,_,_,cx|{m.status="已切换至工作空间".into();cx.notify()})))
-                            .child(tool("◉",cx.listener(|m,_,_,cx|{m.status="探索空间".into();cx.notify()})))
-                            .child(tool(if self.dark{"☼"}else{"☾"},cx.listener(|m,_,w,cx|m.toggle_theme(&ToggleTheme,w,cx))))
-                            .child(tool("＋",cx.listener(|m,_,w,cx|m.new_tab(&NewTab,w,cx))))))
-                )
-                .child(div().id("browser-page").flex_1().min_w_0().min_h_0().rounded_xl().overflow_hidden().bg(rgb(surface)).child(zoom)))
-            .child(div().h(px(20.)).flex_none().px_3().flex().items_center().justify_end().text_size(px(11.)).text_color(rgb(muted))
-                .child(format!("{}  ·  {}",active_label,self.status)))
+    pub(crate) fn open_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel = Some(Panel::Archive);
+        self.archive_search_input.update(cx, |input, cx| {
+            input.clear(window, cx);
+            if !self.workspace.archive.is_empty() {
+                input.focus(window, cx);
+            }
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn open_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.panel = Some(Panel::Shortcuts);
+        cx.notify();
+    }
+
+    pub(crate) fn open_space_editor(
+        &mut self,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = id.and_then(|sid| self.workspace.space_by_id(sid)).cloned();
+        let name = existing
+            .as_ref()
+            .map(|s| s.name.clone())
+            .unwrap_or_default();
+        self.space_icon_draft = existing.as_ref().map(|s| s.icon).unwrap_or(SpaceIcon::Box);
+        self.panel = Some(Panel::SpaceEditor {
+            id: id.map(ToString::to_string),
+        });
+        self.space_name_input.update(cx, |input, cx| {
+            input.set_value(name, window, cx);
+            input.focus_and_select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_space_editor(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let name = self.space_name_input.read(cx).value().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(sid) = id {
+            self.workspace
+                .update_space(sid, name, self.space_icon_draft);
+        } else {
+            self.workspace.create_space(name, self.space_icon_draft);
+        }
+        self.close_panel(cx);
+    }
+
+    pub(crate) fn open_bookmark_editor(
+        &mut self,
+        item_id: Option<&str>,
+        parent_id: &str,
+        title: Option<&str>,
+        url: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = item_id.and_then(|id| self.workspace.find_bookmark_link(id));
+        let existing_parent = item_id
+            .and_then(|id| self.workspace.find_bookmark_parent(id))
+            .map(|(p, _)| p);
+        let init_title = title
+            .map(ToString::to_string)
+            .or_else(|| existing.as_ref().map(|e| e.title.clone()))
+            .unwrap_or_default();
+        let init_url = url
+            .map(ToString::to_string)
+            .or_else(|| existing.as_ref().map(|e| e.url.clone()))
+            .unwrap_or_default();
+        self.bm_parent_draft = existing_parent.unwrap_or_else(|| parent_id.to_string());
+        self.bm_error = None;
+        self.bm_folder_picker_open = false;
+        self.panel = Some(Panel::BookmarkEditor {
+            item_id: item_id.map(ToString::to_string),
+            parent_id: self.bm_parent_draft.clone(),
+        });
+        self.bm_title_input.update(cx, |input, cx| {
+            input.set_value(init_title, window, cx);
+            input.focus_and_select_all(window, cx);
+        });
+        self.bm_url_input.update(cx, |input, cx| {
+            input.set_value(init_url, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn save_bookmark_editor(
+        &mut self,
+        item_id: Option<&str>,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let raw_url = self.bm_url_input.read(cx).value().to_string();
+        let Some(resolved) = parse_address(&raw_url) else {
+            self.bm_error = Some("请输入有效网址".to_string());
+            cx.notify();
+            return;
+        };
+        let raw_title = self.bm_title_input.read(cx).value().trim().to_string();
+        let final_title = if raw_title.is_empty() {
+            domain(&resolved)
+        } else {
+            raw_title
+        };
+        let parent_id = self.bm_parent_draft.clone();
+        if let Some(id) = item_id {
+            self.workspace
+                .update_bookmark_item(id, final_title, resolved, &parent_id);
+            self.show_notice("已保存收藏", None, cx);
+        } else {
+            if parent_id == "bm-favorites" && self.workspace.favorites.len() >= 8 {
+                self.show_notice("高频收藏最多保留 8 个", None, cx);
+                return;
+            }
+            self.workspace
+                .add_bookmark_item(final_title, resolved, &parent_id);
+            let msg = if parent_id == "bm-favorites" {
+                "已加入高频收藏"
+            } else {
+                "已加入收藏夹"
+            };
+            self.show_notice(msg, None, cx);
+        }
+        self.close_panel(cx);
+    }
+
+    pub(crate) fn bookmark_current_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(active) = self.workspace.active_tab().cloned() else {
+            return;
+        };
+        let url = active.url().to_string();
+        let existing = self.workspace.find_bookmark_by_url(&url);
+        let title = existing
+            .as_ref()
+            .map(|b| b.title.clone())
+            .unwrap_or_else(|| active.title());
+        self.open_bookmark_editor(
+            existing.as_ref().map(|b| b.id.as_str()),
+            "bm-root",
+            Some(&title),
+            Some(&url),
+            window,
+            cx,
+        );
+    }
+
+    pub(crate) fn delete_bookmark(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.workspace.remove_bookmark_node(id);
+        self.close_panel(cx);
+    }
+
+    pub(crate) fn move_bookmark(&mut self, id: &str, parent_id: &str, cx: &mut Context<Self>) {
+        let already_fav = self.workspace.favorites.iter().any(|f| f.id == id);
+        if parent_id == "bm-favorites" && !already_fav && self.workspace.favorites.len() >= 8 {
+            self.show_notice("高频收藏最多保留 8 个", None, cx);
+            return;
+        }
+        self.workspace.move_bookmark(id, parent_id, None);
+        self.close_panel(cx);
+    }
+
+    pub(crate) fn new_bookmark_folder(
+        &mut self,
+        parent_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self
+            .workspace
+            .create_bookmark_folder("新建文件夹".to_string(), parent_id);
+        self.close_panel(cx);
+        let m = self.metrics();
+        if m.narrow || !self.sidebar_open {
+            self.peek = true;
+        }
+        self.begin_rename(&id, "新建文件夹", window, cx);
+    }
+
+    pub(crate) fn new_pinned_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let id = self
+            .workspace
+            .create_folder("新建文件夹".to_string(), Vec::new());
+        self.close_panel(cx);
+        let m = self.metrics();
+        if m.narrow || !self.sidebar_open {
+            self.peek = true;
+        }
+        self.begin_rename(&id, "新建文件夹", window, cx);
+    }
+
+    pub(crate) fn begin_rename(
+        &mut self,
+        id: &str,
+        current_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let m = self.metrics();
+        if m.narrow || !self.sidebar_open {
+            self.peek = true;
+        }
+        self.editing = Some(id.to_string());
+        self.inline_input.update(cx, |input, cx| {
+            input.set_value(current_name.to_string(), window, cx);
+            input.focus_and_select_all(window, cx);
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        if self.metrics().narrow {
+            self.peek = !self.peek;
+        } else {
+            self.sidebar_open = !self.sidebar_open;
+            self.peek = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_toolbar_mode(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        let next = match self.workspace.toolbar_mode {
+            ToolbarMode::Top => ToolbarMode::Sidebar,
+            ToolbarMode::Sidebar => ToolbarMode::Top,
+        };
+        self.workspace.toolbar_mode = next;
+        if next == ToolbarMode::Sidebar && !self.metrics().narrow && !self.sidebar_open {
+            self.sidebar_open = true;
+        }
+        let msg = if next == ToolbarMode::Sidebar {
+            "工具栏已移至左侧栏"
+        } else {
+            "工具栏已移至顶部"
+        };
+        self.show_notice(msg, None, cx);
+    }
+
+    pub(crate) fn toggle_theme(&mut self, cx: &mut Context<Self>) {
+        self.workspace.theme = match self.workspace.theme {
+            ThemeMode::Dark => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+        };
+        self.sync_input_themes(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn select_tab(&mut self, id: &str, split: bool, cx: &mut Context<Self>) {
+        self.workspace.activate(id, split);
+        self.panel = None;
+        self.peek = false;
+        cx.notify();
+    }
+
+    pub(crate) fn activate_pane(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.workspace.activate(id, false);
+        cx.notify();
+    }
+
+    pub(crate) fn navigate_tab(&mut self, tab_id: &str, url: &str, cx: &mut Context<Self>) {
+        if let Some(p) = self.live.get(tab_id) {
+            let _ = p.host.navigate(url);
+        }
+        self.workspace.visit(tab_id, url.to_string());
+        cx.notify();
+    }
+
+    pub(crate) fn go(
+        &mut self,
+        url: &str,
+        mode: CommandMode,
+        folder: Option<&str>,
+        name: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        if mode == CommandMode::Address {
+            if let Some(active_id) = self.workspace.active_tab().map(|t| t.id.clone()) {
+                self.navigate_tab(&active_id, url, cx);
+            } else {
+                self.workspace.open_tab(
+                    url.to_string(),
+                    folder.unwrap_or("today"),
+                    false,
+                    name.map(ToString::to_string),
+                );
+            }
+        } else {
+            self.workspace.open_tab(
+                url.to_string(),
+                folder.unwrap_or("today"),
+                mode == CommandMode::Split,
+                name.map(ToString::to_string),
+            );
+        }
+        self.panel = None;
+        self.peek = false;
+        cx.notify();
+    }
+
+    pub(crate) fn open_bookmark(
+        &mut self,
+        url: &str,
+        title: Option<&str>,
+        target: BookmarkOpenTarget,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            BookmarkOpenTarget::Current => {
+                if let Some(aid) = self.workspace.active_tab().map(|t| t.id.clone()) {
+                    self.navigate_tab(&aid, url, cx);
+                    self.panel = None;
+                    self.peek = false;
+                    cx.notify();
+                } else {
+                    self.go(url, CommandMode::New, Some("today"), title, cx);
+                }
+            }
+            BookmarkOpenTarget::Split => {
+                self.go(url, CommandMode::Split, Some("today"), title, cx);
+            }
+            BookmarkOpenTarget::Pinned => {
+                self.go(url, CommandMode::New, Some("pinned"), title, cx);
+            }
+            BookmarkOpenTarget::New => {
+                self.go(url, CommandMode::New, Some("today"), title, cx);
+            }
+        }
+    }
+
+    pub(crate) fn walk_history(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if let Some(aid) = self.workspace.active_tab().map(|t| t.id.clone()) {
+            if let Some(p) = self.live.get(&aid) {
+                let _ = if delta < 0 {
+                    p.host.go_back()
+                } else {
+                    p.host.go_forward()
+                };
+            }
+        }
+        self.panel = None;
+        cx.notify();
+    }
+
+    pub(crate) fn refresh_active(&mut self, cx: &mut Context<Self>) {
+        if self.workspace.active_tab().is_some() {
+            if let Some(host) = self.active_host() {
+                let _ = host.reload();
+            }
+            self.reload_count += 1;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_split_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.current_space().split.is_some() {
+            self.workspace.current_space_mut().split = None;
+            cx.notify();
+        } else if self.workspace.active_tab().is_some() {
+            self.open_command(CommandMode::Split, None, window, cx);
+        }
+    }
+
+    pub(crate) fn close_tab(&mut self, id: &str, archive: bool, cx: &mut Context<Self>) {
+        self.request_close(vec![id.to_string()], archive, false, cx);
+    }
+
+    pub(crate) fn restore_tab(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        self.workspace.restore_tab(id);
+        self.panel = None;
+        self.peek = false;
+        cx.notify();
+    }
+
+    pub(crate) fn clear_today(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.workspace.current_space().today.clone();
+        if ids.is_empty() {
+            return;
+        }
+        self.request_close(ids, true, true, cx);
+    }
+
+    pub(crate) fn move_tab_item(
+        &mut self,
+        id: &str,
+        to: Placement,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dest_name = to
+            .space_id
+            .as_deref()
+            .filter(|sid| *sid != self.workspace.current)
+            .and_then(|sid| self.workspace.space_by_id(sid))
+            .map(|s| s.name.clone());
+        self.workspace.move_item(id, to);
+        self.panel = None;
+        if let Some(name) = dest_name {
+            self.show_notice(format!("已移至{name}"), None, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let pinned = self.workspace.locate(id).as_deref() != Some("today");
+        let to = if pinned {
+            Placement {
+                list: "today".to_string(),
+                index: Some(0),
+                space_id: None,
+            }
+        } else {
+            Placement {
+                list: "pinned".to_string(),
+                index: None,
+                space_id: None,
+            }
+        };
+        self.workspace.move_item(id, to);
+        self.panel = None;
+        cx.notify();
+    }
+
+    pub(crate) fn switch_space(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.workspace.spaces.iter().any(|s| s.id == id) {
+            self.workspace.current = id.to_string();
+        }
+        self.panel = None;
+        self.editing = None;
+        cx.notify();
+    }
+
+    pub(crate) fn cycle_space(&mut self, dir: isize, cx: &mut Context<Self>) {
+        let len = self.workspace.spaces.len();
+        if len < 2 {
+            return;
+        }
+        let cur = self
+            .workspace
+            .spaces
+            .iter()
+            .position(|s| s.id == self.workspace.current)
+            .unwrap_or(0);
+        let next = ((cur as isize + dir).rem_euclid(len as isize)) as usize;
+        let next_id = self.workspace.spaces[next].id.clone();
+        self.switch_space(&next_id, cx);
+    }
+
+    pub(crate) fn copy_text(
+        &mut self,
+        value: &str,
+        label: &str,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
+        self.show_notice(label, None, cx);
+    }
+
+    // Action handlers
+    fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.stop_active_drag(window) {
+            self.drag.landing = None;
+            self.drag.pointer = None;
+            cx.notify();
+            return;
+        }
+        if self.panel.is_some() {
+            self.close_panel(cx);
+            window.focus(&self.focus_handle, cx);
+        } else if self.editing.is_some() {
+            self.editing = None;
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+        } else if self.peek {
+            self.peek = false;
+            cx.notify();
+        } else if self.workspace.current_space().split.is_some() {
+            self.workspace.current_space_mut().split = None;
+            cx.notify();
+        }
+    }
+
+    fn on_toggle_sidebar(&mut self, _: &ToggleSidebar, _w: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_sidebar(cx);
+    }
+
+    fn on_toggle_toolbar(
+        &mut self,
+        _: &ToggleToolbarMode,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_toolbar_mode(cx);
+    }
+
+    fn on_restore_tab(&mut self, _: &RestoreClosedTab, _w: &mut Window, cx: &mut Context<Self>) {
+        self.restore_tab(None, cx);
+    }
+
+    fn on_open_command_new(
+        &mut self,
+        _: &OpenCommandNew,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_command(CommandMode::New, None, window, cx);
+    }
+
+    fn on_open_command_address(
+        &mut self,
+        _: &OpenCommandAddress,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_command(CommandMode::Address, None, window, cx);
+    }
+
+    fn on_bookmark_current(
+        &mut self,
+        _: &BookmarkCurrent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.bookmark_current_tab(window, cx);
+        }
+    }
+
+    fn on_toggle_pin_active(
+        &mut self,
+        _: &TogglePinActive,
+        _w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panel.is_none() && self.editing.is_none() {
+            if let Some(id) = self.workspace.active_tab().map(|t| t.id.clone()) {
+                self.toggle_pin(&id, cx);
+            }
+        }
+    }
+
+    fn on_close_active(&mut self, _: &CloseActiveTab, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            if let Some(id) = self.workspace.active_tab().map(|t| t.id.clone()) {
+                self.close_tab(&id, false, cx);
+            }
+        }
+    }
+
+    fn on_copy_current(&mut self, _: &CopyCurrentUrl, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            if let Some(url) = self.workspace.active_tab().map(|t| t.url().to_string()) {
+                self.copy_text(&url, "链接已复制", window, cx);
+            }
+        }
+    }
+
+    fn on_toggle_split(&mut self, _: &ToggleSplit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.toggle_split_view(window, cx);
+        }
+    }
+
+    fn on_open_archive(&mut self, _: &OpenArchive, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.open_archive(window, cx);
+        }
+    }
+
+    fn on_rename_active(&mut self, _: &RenameActive, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            if let Some(tab) = self.workspace.active_tab().cloned() {
+                let title = tab.title();
+                self.workspace.activate(&tab.id, false);
+                self.begin_rename(&tab.id, &title, window, cx);
+            }
+        }
+    }
+
+    fn on_reload_active(&mut self, _: &ReloadActive, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.refresh_active(cx);
+        }
+    }
+
+    fn on_toggle_theme(&mut self, _: &ToggleTheme, _w: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_theme(cx);
+    }
+
+    fn on_open_app_menu(&mut self, _: &OpenAppMenu, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.open_menu(MenuKind::App, Point::new(px(10.0), px(44.0)), None, cx);
+        }
+    }
+
+    fn on_history_back(&mut self, _: &HistoryBack, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.walk_history(-1, cx);
+        }
+    }
+
+    fn on_history_forward(&mut self, _: &HistoryForward, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.walk_history(1, cx);
+        }
+    }
+
+    fn on_prev_space(&mut self, _: &PrevSpace, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.cycle_space(-1, cx);
+        }
+    }
+
+    fn on_next_space(&mut self, _: &NextSpace, _w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            self.cycle_space(1, cx);
+        }
+    }
+
+    fn switch_space_index(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            if let Some(sid) = self.workspace.spaces.get(idx).map(|s| s.id.clone()) {
+                self.switch_space(&sid, cx);
+            }
+        }
+    }
+
+    fn switch_tab_index(&mut self, idx: usize, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            let ids = self.workspace.current_tab_ids();
+            if let Some(tid) = ids.get(idx) {
+                self.select_tab(tid, false, cx);
+            }
+        }
+    }
+
+    fn cycle_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.editing.is_none() {
+            let ids = self.workspace.current_tab_ids();
+            if ids.is_empty() {
+                return;
+            }
+            let cur = ids
+                .iter()
+                .position(|id| id == &self.workspace.current_space().active)
+                .unwrap_or(0);
+            let next = ((cur as isize + delta).rem_euclid(ids.len() as isize)) as usize;
+            self.select_tab(&ids[next], false, cx);
+        }
+    }
+
+    fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let m = self.metrics();
+        match self.resizing {
+            Some(ResizeDrag::Sidebar) => {
+                let next_w = m.clamp_sidebar_width(f32::from(ev.position.x) + 2.0);
+                self.saved_sidebar_width = Some(next_w);
+                cx.notify();
+                return;
+            }
+            Some(ResizeDrag::Split) => {
+                let pages_left = m.rail;
+                let pages_w = (m.width - m.rail - m.edge).max(200.0);
+                let rel = (f32::from(ev.position.x) - pages_left) / pages_w;
+                self.split_ratio = rel.clamp(0.30, 0.70);
+                cx.notify();
+                return;
+            }
+            None => {}
+        }
+        // Auto-hide desktop peek drawer when pointer leaves to the right
+        if !m.narrow
+            && !self.sidebar_open
+            && self.peek
+            && self.panel.is_none()
+            && self.editing.is_none()
+            && ev.pressed_button.is_none()
+            && f32::from(ev.position.x) > m.side_size + 24.0
+        {
+            self.peek = false;
+            cx.notify();
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.pointer.take().is_some() {
+            self.drag.landing = None;
+            cx.notify();
+        }
+        if self.resizing.is_some() {
+            self.resizing = None;
+            cx.notify();
+        }
     }
 }
 
-fn favorite(id: &'static str, title: &'static str,
-    action: impl Fn(&ClickEvent,&mut Window,&mut App)+'static) -> impl IntoElement {
-    div().id(SharedString::from(format!("favorite-{id}"))).flex_1().h(px(44.)).flex().justify_center().items_center().rounded_lg().cursor_pointer()
-        .bg(rgb(0x343437)).hover(|s|s.bg(rgb(0x454548))).child(img(SharedString::from(format!("icons/{id}.svg"))).size(px(21.)))
-        
-        .on_click(action)
+impl Focusable for MugiApp {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
 }
 
-fn section_heading(title: &'static str, muted: u32) -> impl IntoElement {
-    div().px_4().pt_3().pb_1().text_size(px(12.)).text_color(rgb(muted)).child(title)
-}
+impl Render for MugiApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.displayed_space != self.workspace.current {
+            self.drag.landing = None;
+            self.drag.pointer = None;
+            cx.stop_active_drag(window);
+            for input in [
+                &self.command_input,
+                &self.inline_input,
+                &self.bm_title_input,
+                &self.bm_url_input,
+                &self.archive_search_input,
+                &self.space_name_input,
+            ] {
+                input.update(cx, |field, cx| field.clear(window, cx));
+            }
+            self.displayed_space = self.workspace.current.clone();
+            self.notice = None;
+            self.panel = None;
+            self.peek = false;
+            self.editing = None;
+            self.sidebar_scroll = ScrollHandle::new();
+            self.archive_scroll = ScrollHandle::new();
+            self.command_scroll = ScrollHandle::new();
+            self.command_index = 0;
+            self.bm_error = None;
+            self.bm_folder_picker_open = false;
+            window.focus(&self.focus_handle, cx);
+        }
+        {
+            let mut layout = self.drag.layout.borrow_mut();
+            layout.space = self.workspace.current.clone();
+            layout.scale = window.scale_factor();
+            layout.rows.clear();
+            layout.blocked = self.panel.is_some() || self.editing.is_some();
+        }
+        self.prepare_pages();
+        self.last_viewport = window.viewport_size();
+        let theme = Theme::for_mode(self.workspace.theme);
+        let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
+        let m = LayoutMetrics::compute(
+            f32::from(self.last_viewport.width),
+            f32::from(self.last_viewport.height),
+            sidebar_toolbar,
+            self.sidebar_open,
+            self.saved_sidebar_width,
+        );
 
-fn sidebar_row(title: &'static str, marker: &'static str, ink: u32, hover: u32,
-    action: impl Fn(&ClickEvent,&mut Window,&mut App)+'static) -> impl IntoElement {
-    div().id(SharedString::from(format!("folder-{title}"))).mx_2().px_2().h(px(33.)).flex().items_center().gap_2().rounded_md().cursor_pointer()
-        .text_color(rgb(ink)).hover(move |s|s.bg(rgb(hover))).child(div().w(px(12.)).text_color(rgb(0x858589)).child(marker))
-        .child("▰").child(title).on_click(action)
-}
+        let drawer = (m.narrow || !self.sidebar_open) && self.peek;
+        let desktop_hidden = !m.narrow && !self.sidebar_open && !self.peek;
 
-fn sidebar_link(id: &'static str, title: &'static str, _key: &'static str, ink: u32, selected: u32, hover: u32,
-    action: impl Fn(&ClickEvent,&mut Window,&mut App)+'static) -> impl IntoElement {
-    div().id(SharedString::from(format!("tab-{id}"))).mx_2().px_2().h(px(34.)).flex().items_center().gap_2().rounded_md().cursor_pointer()
-        .text_color(rgb(ink)).hover(move |s|s.bg(rgb(hover))).child(img(SharedString::from(format!("icons/{id}.svg"))).size(px(17.)))
-        .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(title))
-        .on_click(action)
+        let top_bar = if !sidebar_toolbar {
+            Some(self.render_toolbar(&theme, &m, window, cx))
+        } else {
+            None
+        };
+        let pages_area = self.render_pages_area(&theme, &m, window, cx);
+        let corner_captions = if sidebar_toolbar {
+            Some(self.render_toolbar(&theme, &m, window, cx))
+        } else {
+            None
+        };
+        let sidebar_el = self.render_sidebar(&theme, &m, window, cx);
+        let overlays = self.render_overlays(&theme, &m, window, cx);
+
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(theme.frame)
+            .text_color(theme.ink)
+            .font_family(FONT_UI)
+            .text_size(px(14.0))
+            .id("mugi-window")
+            .on_drag_move(
+                cx.listener(|this, e: &gpui::DragMoveEvent<drag::Item>, _, cx| {
+                    this.track_drag(e.event.position, cx);
+                }),
+            )
+            .on_drop(cx.listener(|this, item: &drag::Item, window, cx| {
+                let landing = this.drag.layout.borrow().target(window.mouse_position());
+                this.drag.landing = None;
+                this.drag.pointer = None;
+                if let Some(landing) = landing {
+                    this.receive_drop(Some(item), None, landing, cx);
+                }
+                cx.notify();
+            }))
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_dismiss))
+            .on_action(cx.listener(Self::on_toggle_sidebar))
+            .on_action(cx.listener(Self::on_toggle_toolbar))
+            .on_action(cx.listener(Self::on_restore_tab))
+            .on_action(cx.listener(Self::on_open_command_new))
+            .on_action(cx.listener(Self::on_open_command_address))
+            .on_action(cx.listener(Self::on_bookmark_current))
+            .on_action(cx.listener(Self::on_toggle_pin_active))
+            .on_action(cx.listener(Self::on_close_active))
+            .on_action(cx.listener(Self::on_copy_current))
+            .on_action(cx.listener(Self::on_toggle_split))
+            .on_action(cx.listener(Self::on_open_archive))
+            .on_action(cx.listener(Self::on_rename_active))
+            .on_action(cx.listener(Self::on_reload_active))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, _| {
+                if let Some(h) = this.active_host() {
+                    let _ = h.zoom_step(1);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, _| {
+                if let Some(h) = this.active_host() {
+                    let _ = h.zoom_step(-1);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, _| {
+                if let Some(h) = this.active_host() {
+                    let _ = h.zoom_step(0);
+                }
+            }))
+            .on_action(cx.listener(Self::on_toggle_theme))
+            .on_action(cx.listener(Self::on_open_app_menu))
+            .on_action(cx.listener(Self::on_history_back))
+            .on_action(cx.listener(Self::on_history_forward))
+            .on_action(cx.listener(Self::on_prev_space))
+            .on_action(cx.listener(Self::on_next_space))
+            .on_action(cx.listener(|this, _: &NextTab, _w, cx| this.cycle_tab(1, cx)))
+            .on_action(cx.listener(|this, _: &PrevTab, _w, cx| this.cycle_tab(-1, cx)))
+            .on_action(cx.listener(|this, _: &Space1, _w, cx| this.switch_space_index(0, cx)))
+            .on_action(cx.listener(|this, _: &Space2, _w, cx| this.switch_space_index(1, cx)))
+            .on_action(cx.listener(|this, _: &Space3, _w, cx| this.switch_space_index(2, cx)))
+            .on_action(cx.listener(|this, _: &Space4, _w, cx| this.switch_space_index(3, cx)))
+            .on_action(cx.listener(|this, _: &Space5, _w, cx| this.switch_space_index(4, cx)))
+            .on_action(cx.listener(|this, _: &Space6, _w, cx| this.switch_space_index(5, cx)))
+            .on_action(cx.listener(|this, _: &Space7, _w, cx| this.switch_space_index(6, cx)))
+            .on_action(cx.listener(|this, _: &Space8, _w, cx| this.switch_space_index(7, cx)))
+            .on_action(cx.listener(|this, _: &Space9, _w, cx| this.switch_space_index(8, cx)))
+            .on_action(cx.listener(|this, _: &Tab1, _w, cx| this.switch_tab_index(0, cx)))
+            .on_action(cx.listener(|this, _: &Tab2, _w, cx| this.switch_tab_index(1, cx)))
+            .on_action(cx.listener(|this, _: &Tab3, _w, cx| this.switch_tab_index(2, cx)))
+            .on_action(cx.listener(|this, _: &Tab4, _w, cx| this.switch_tab_index(3, cx)))
+            .on_action(cx.listener(|this, _: &Tab5, _w, cx| this.switch_tab_index(4, cx)))
+            .on_action(cx.listener(|this, _: &Tab6, _w, cx| this.switch_tab_index(5, cx)))
+            .on_action(cx.listener(|this, _: &Tab7, _w, cx| this.switch_tab_index(6, cx)))
+            .on_action(cx.listener(|this, _: &Tab8, _w, cx| this.switch_tab_index(7, cx)))
+            .on_action(cx.listener(|this, _: &Tab9, _w, cx| this.switch_tab_index(8, cx)))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .when_some(top_bar, |d, el| d.child(el))
+            .when(sidebar_toolbar, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(m.page_top()))
+                        .window_control_area(gpui::WindowControlArea::Drag),
+                )
+            })
+            .child(pages_area)
+            .when_some(corner_captions, |d, el| d.child(el))
+            .when(drawer, |d| {
+                d.child(
+                    div()
+                        .id("drawer-underlay")
+                        .absolute()
+                        .top(px(m.bar))
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _w, cx| {
+                                this.peek = false;
+                                cx.notify();
+                            }),
+                        ),
+                )
+            })
+            .child(sidebar_el)
+            .when(desktop_hidden, |d| {
+                d.child(
+                    div()
+                        .id("reveal-strip")
+                        .absolute()
+                        .left_0()
+                        .top(px(m.bar))
+                        .bottom_0()
+                        .w(px(m.edge))
+                        .on_hover(cx.listener(|this, hovered: &bool, _w, cx| {
+                            if *hovered && !this.peek {
+                                this.peek = true;
+                                cx.notify();
+                            }
+                        })),
+                )
+            })
+            .children(self.landing_line())
+            .children(overlays)
+            .when(self.writer.is_none() || self.save_failed, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .child("无法保存空间，请检查磁盘空间和目录权限"),
+                )
+            })
+    }
 }
 
 fn main() {
-    tracing_subscriber::fmt().with_env_filter("mugi=info").with_target(false).init();
+    tracing_subscriber::fmt()
+        .with_env_filter("mugi=info")
+        .with_target(false)
+        .init();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Mugi.Browser"));
         std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
     }
-    gpui_platform::application().with_assets(assets::MugiAssets).run(|app: &mut App| {
-        TextInput::bind(app);
-        app.bind_keys([
-            KeyBinding::new("ctrl-l",FocusAddress,None),
-            KeyBinding::new("alt-d",FocusAddress,None),
-            KeyBinding::new("enter",Navigate,Some("TextInput")),
-            KeyBinding::new("ctrl-r",Reload,None),
-            KeyBinding::new("f5",Reload,None),
-            KeyBinding::new("alt-left",GoBack,None),
-            KeyBinding::new("alt-right",GoForward,None),
-            KeyBinding::new("ctrl-t",NewTab,None),
-            KeyBinding::new("ctrl-s",ToggleSidebar,None),
-            KeyBinding::new("ctrl-shift-l",ToggleTheme,None),
-        ]);
-        let bounds=Bounds::centered(None,size(px(1260.),px(800.)),app);
-        app.open_window(WindowOptions {
-            titlebar:Some(TitlebarOptions { title:Some("Mugi".into()), appears_transparent:true,..Default::default() }),
-            window_bounds:Some(WindowBounds::Windowed(bounds)),
-            window_min_size:Some(size(px(890.),px(590.))),
-            ..Default::default()
-        },|window,cx|cx.new(|cx|MugiWindow::new(window,cx))).detach_and_log_err(app);
-        app.activate(true);
-    });
+
+    gpui_platform::application()
+        .with_assets(assets::MugiAssets)
+        .run(|app: &mut App| {
+            TextInput::bind(app);
+            app.bind_keys([
+                KeyBinding::new("escape", Dismiss, None),
+                KeyBinding::new("ctrl-s", ToggleSidebar, None),
+                KeyBinding::new("ctrl-shift-b", ToggleToolbarMode, None),
+                KeyBinding::new("ctrl-shift-t", RestoreClosedTab, None),
+                KeyBinding::new("ctrl-t", OpenCommandNew, None),
+                KeyBinding::new("ctrl-k", OpenCommandNew, None),
+                KeyBinding::new("ctrl-l", OpenCommandAddress, None),
+                KeyBinding::new("alt-d", OpenCommandAddress, None),
+                KeyBinding::new("ctrl-shift-d", BookmarkCurrent, None),
+                KeyBinding::new("ctrl-d", TogglePinActive, None),
+                KeyBinding::new("ctrl-w", CloseActiveTab, None),
+                KeyBinding::new("ctrl-shift-c", CopyCurrentUrl, None),
+                KeyBinding::new("ctrl-shift-=", ToggleSplit, None),
+                KeyBinding::new("ctrl-shift-+", ToggleSplit, None),
+                KeyBinding::new("ctrl-h", OpenArchive, None),
+                KeyBinding::new("f2", RenameActive, None),
+                KeyBinding::new("ctrl-r", ReloadActive, None),
+                KeyBinding::new("ctrl-=", ZoomIn, None),
+                KeyBinding::new("ctrl--", ZoomOut, None),
+                KeyBinding::new("ctrl-0", ZoomReset, None),
+                KeyBinding::new("f5", ReloadActive, None),
+                KeyBinding::new("ctrl-shift-l", ToggleTheme, None),
+                KeyBinding::new("alt-f", OpenAppMenu, None),
+                KeyBinding::new("alt-left", HistoryBack, None),
+                KeyBinding::new("alt-right", HistoryForward, None),
+                KeyBinding::new("ctrl-alt-left", PrevSpace, None),
+                KeyBinding::new("ctrl-alt-right", NextSpace, None),
+                KeyBinding::new("ctrl-tab", NextTab, None),
+                KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+                KeyBinding::new("alt-1", Space1, None),
+                KeyBinding::new("alt-2", Space2, None),
+                KeyBinding::new("alt-3", Space3, None),
+                KeyBinding::new("alt-4", Space4, None),
+                KeyBinding::new("alt-5", Space5, None),
+                KeyBinding::new("alt-6", Space6, None),
+                KeyBinding::new("alt-7", Space7, None),
+                KeyBinding::new("alt-8", Space8, None),
+                KeyBinding::new("alt-9", Space9, None),
+                KeyBinding::new("ctrl-1", Tab1, None),
+                KeyBinding::new("ctrl-2", Tab2, None),
+                KeyBinding::new("ctrl-3", Tab3, None),
+                KeyBinding::new("ctrl-4", Tab4, None),
+                KeyBinding::new("ctrl-5", Tab5, None),
+                KeyBinding::new("ctrl-6", Tab6, None),
+                KeyBinding::new("ctrl-7", Tab7, None),
+                KeyBinding::new("ctrl-8", Tab8, None),
+                KeyBinding::new("ctrl-9", Tab9, None),
+            ]);
+
+            let bounds = Bounds::centered(None, size(px(1260.0), px(800.0)), app);
+            app.open_window(
+                WindowOptions {
+                    titlebar: Some(TitlebarOptions {
+                        title: Some("Mugi".into()),
+                        appears_transparent: true,
+                        ..Default::default()
+                    }),
+                    window_bounds: Some(WindowBounds::Windowed(bounds)),
+                    window_min_size: Some(size(px(560.0), px(480.0))),
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| MugiApp::new(window, cx)),
+            )
+            .detach_and_log_err(app);
+            app.activate(true);
+        });
 }
-
-

@@ -9,7 +9,10 @@ use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
         Foundation::{HWND, RECT},
-        Graphics::Gdi::{CreateRoundRectRgn, DeleteObject, HGDIOBJ, SetWindowRgn},
+        Graphics::Gdi::{
+            CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF,
+            SetWindowRgn,
+        },
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
         UI::{
             HiDpi::GetDpiForWindow,
@@ -44,59 +47,34 @@ fn ensure_sta() -> Result<()> {
     })
 }
 
-const TEST_HTML: &str = r#"<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mugi / real WebView2</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#ffefda;color:#1b1d21;font:16px/1.5 system-ui,sans-serif;min-height:150vh}
-header{display:flex;align-items:center;justify-content:space-between;padding:16px 24px;color:#fff;background:#324e6f}
-main{padding:24px;max-width:860px;margin:auto} h1{font-size:32px;line-height:1.15;margin:8px 0}
-input,textarea{display:block;width:100%;background:white;color:#17191d;border:2px solid #aeb5bf;border-radius:5px;padding:12px;margin:9px 0;font:inherit}
-textarea{min-height:90px}input:focus,textarea:focus{border-color:#324e6f;outline:none}
-small{font-size:13px}.bar{border-radius:5px;background:#fff;padding:12px;margin:16px 0}
-.ruler{display:grid;grid-template-columns:repeat(auto-fit,minmax(60px,1fr));gap:5px}
-.ruler b{height:50px;display:grid;place-items:center;background:#425b78;color:white}
-.ruler b:nth-child(2n){background:#a45a20}
-pre{white-space:pre-wrap;font-size:12px;color:#40536a}
-</style></head><body>
-<header><b>Mugi WebView2 Lab / 网页层</b><small>REAL CHROMIUM DOM</small></header>
-<main><h1>网页输入与连续缩放</h1>
-<p>点击下方输入框，用真实系统中文输入法输入“你好，Mugi”。再回到 GPUI 地址栏，来回切换。不要输入密码或账号。</p>
-<input id="ime" placeholder="在网页输入中文 / Chinese IME">
-<textarea placeholder="多行输入、选择与粘贴"></textarea>
-<div class="bar" id="metrics">...</div>
-<div class="ruler"><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b><b>6</b><b>7</b><b>8</b></div>
-<pre id="events">Input events appear here. No raw text is sent to Rust.</pre>
-<p>滚动验证：网页内容真实超出窗口高度。</p>
-<div style="height:400px;background:linear-gradient(#ffefda,#de9271);margin-top:24px;border-radius:8px"></div>
-</main><script>
-function metrics(){document.getElementById('metrics').textContent=
-'Viewport '+innerWidth+' × '+innerHeight+' CSS px · devicePixelRatio '+devicePixelRatio.toFixed(3);
-try{window.chrome.webview.postMessage('MUGI_QA viewport '+innerWidth+'x'+innerHeight+' dpr='+devicePixelRatio.toFixed(3));}catch{}
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub struct History {
+    #[serde(rename = "currentIndex")]
+    pub current: usize,
+    pub entries: Vec<Entry>,
 }
-addEventListener('resize',metrics);metrics();
-const log=document.getElementById('events');
-function eventline(e){
- const n=Array.from(e.target.value||'').length;
- const cjk=Array.from(e.target.value||'').filter(ch=>/[\u3400-\u9FFF]/.test(ch)).length;
- const msg=e.type+' characters='+n+' CJK='+cjk;
- log.textContent=msg+'\n'+log.textContent.slice(0,500);
- try{window.chrome.webview.postMessage('MUGI_QA '+msg);}catch{}
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct Entry {
+    pub id: i64,
+    pub url: String,
+    pub title: String,
 }
-for(const field of document.querySelectorAll('input,textarea'))
- for(const type of ['focus','blur','compositionstart','compositionupdate','compositionend','input'])
- field.addEventListener(type,eventline);
-</script></body></html>"#;
 
-#[derive(Clone)]
-enum Navigation {
-    Url(String),
-    Test,
-    Html(String),
+#[derive(Clone, Debug)]
+pub enum Event {
+    Changed,
+    History(History),
+    Reveal,
+    Focus,
+    New(String),
+    Key(u32),
+    Loading(bool),
+    Failed,
 }
 
 struct Inner {
+    events: Option<async_channel::Sender<Event>>,
+    holes: Vec<[i32; 4]>,
     id: u64,
     parent: HWND,
     child: HWND,
@@ -106,14 +84,20 @@ struct Inner {
     bounds: (i32, i32, i32, i32),
     parent_screen: Option<(i32, i32, i32, i32)>,
     radius: i32,
+    frame_rgb: [u8; 3],
+    corners: crate::corners::Corners,
+    popup_masks: Vec<crate::corners::Mask>,
+    popup_corners: Vec<crate::corners::Corners>,
     zoom: f64,
     visible: bool,
     closed: bool,
-    pending: Navigation,
+    pending: String,
     status: String,
 }
 impl Drop for Inner {
     fn drop(&mut self) {
+        self.popup_corners.clear();
+        self.corners = Default::default();
         // Close only our controller and child. WebView2 owns its own processes.
         if let Some(controller) = self.controller.take() {
             let _ = unsafe { controller.Close() };
@@ -132,27 +116,22 @@ pub struct WebViewHost {
 }
 
 impl WebViewHost {
-    /// Create a real windowed WebView2 controller on a dedicated GPUI child HWND.
-    /// No nested message loop: the COM callbacks run on GPUI's STA dispatcher.
-    pub fn new(parent: HWND, profile_dir: PathBuf) -> Result<Self> {
-        Self::new_with_navigation(parent, profile_dir, Navigation::Test)
-    }
-
     /// Create a WebView2 controller and load its first page from a persistent profile.
     pub fn new_at(parent: HWND, profile_dir: PathBuf, url: &str) -> Result<Self> {
-        Self::new_with_navigation(parent, profile_dir, Navigation::Url(url.into()))
+        Self::new_with_navigation(parent, profile_dir, url.into())
     }
 
-    fn new_with_navigation(parent: HWND, profile_dir: PathBuf, pending: Navigation) -> Result<Self> {
+    fn new_with_navigation(parent: HWND, profile_dir: PathBuf, pending: String) -> Result<Self> {
         ensure_sta()?;
         std::fs::create_dir_all(&profile_dir)
-            .with_context(|| format!("create isolated QA profile {profile_dir:?}"))?;
+            .with_context(|| format!("create space profile {profile_dir:?}"))?;
         let profile_dir = std::path::absolute(profile_dir)?;
         let host = Self::container(parent, pending)?;
         let weak = Rc::downgrade(&host.inner);
         let opts = CoreWebView2EnvironmentOptions::default();
         // Extensions must be enabled at environment creation.
         unsafe {
+            opts.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
             opts.set_are_browser_extensions_enabled(true);
             opts.set_allow_single_sign_on_using_os_primary_account(false);
         }
@@ -185,19 +164,19 @@ impl WebViewHost {
         Ok(host)
     }
 
-    /// Shares an already-created QA environment, but owns a separate controller & child HWND.
+    /// Shares an already-created space environment, but owns a separate controller & child HWND.
     pub fn new_with_environment(
         parent: HWND,
         env: ICoreWebView2Environment,
         url: &str,
     ) -> Result<Self> {
         ensure_sta()?;
-        let host = Self::container(parent, Navigation::Url(url.into()))?;
+        let host = Self::container(parent, url.into())?;
         Self::begin_controller(&host.inner, env)?;
         Ok(host)
     }
 
-    fn container(parent: HWND, pending: Navigation) -> Result<Self> {
+    fn container(parent: HWND, pending: String) -> Result<Self> {
         if !unsafe { IsWindow(Some(parent)).as_bool() } {
             bail!("invalid GPUI HWND");
         }
@@ -228,12 +207,18 @@ impl WebViewHost {
                 id,
                 parent,
                 child,
+                events: None,
+                holes: Vec::new(),
                 env: None,
                 controller: None,
                 webview: None,
                 bounds: (0, 0, 1, 1),
                 parent_screen: None,
                 radius: 12,
+                frame_rgb: [0; 3],
+                corners: Default::default(),
+                popup_masks: Vec::new(),
+                popup_corners: Vec::new(),
                 zoom: 1.0,
                 visible: true,
                 closed: false,
@@ -358,6 +343,9 @@ impl WebViewHost {
                         if let Some(s) = weak.upgrade() {
                             if let Ok(mut s) = s.try_borrow_mut() {
                                 if !s.closed {
+                                    if let Some(tx) = &s.events {
+                                        let _ = tx.try_send(Event::Loading(false));
+                                    }
                                     s.status = if success.as_bool() {
                                         "WebView2 loaded".into()
                                     } else {
@@ -390,57 +378,131 @@ impl WebViewHost {
             )?;
         }
 
-        // Only our offline QA document receives a one-way diagnostic bridge.
-        // Do not trust or execute arbitrary messages from sites.
-        let weak = Rc::downgrade(inner);
-        unsafe {
-            webview.add_WebMessageReceived(
-                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
-                    let Some(args) = args else {
-                        return Ok(());
-                    };
-                    let Some(inner) = weak.upgrade() else {
-                        return Ok(());
-                    };
-                    if !inner
-                        .try_borrow()
-                        .is_ok_and(|s| matches!(s.pending, Navigation::Test) && !s.closed)
-                    {
-                        return Ok(());
-                    }
-                    let mut source = PWSTR::null();
-                    args.Source(&mut source)?;
-                    let source = CoTaskMemPWSTR::from(source).to_string();
-                    if !source.starts_with("about:blank") {
-                        return Ok(());
-                    }
-                    let mut msg = PWSTR::null();
-                    if args.TryGetWebMessageAsString(&mut msg).is_ok() {
-                        let msg = CoTaskMemPWSTR::from(msg).to_string();
-                        if msg.starts_with("MUGI_QA ")
-                            && msg.len() < 160
-                            && !msg.chars().any(|c| c.is_control())
-                        {
-                            eprintln!("[mugi-web] DOM id={id} {msg}");
+        // Follow Ternlet's accelerator routing. Do not call into GPUI during a COM callback.
+        if let Some(tx) = inner.borrow().events.clone() {
+            let start = tx.clone();
+            let failure = tx.clone();
+            let change = tx.clone();
+            let title = tx.clone();
+            let history = tx.clone();
+            let focus = tx.clone();
+            let new_window = tx.clone();
+            unsafe {
+                webview.add_NavigationStarting(
+                    &NavigationStartingEventHandler::create(Box::new(move |_, _| {
+                        let _ = start.try_send(Event::Loading(true));
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                webview.add_ProcessFailed(
+                    &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                            args.ProcessFailedKind(&mut kind)?;
+                            if matches!(
+                                kind,
+                                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                                    | COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                            ) {
+                                let _ = failure.try_send(Event::Failed);
+                            }
                         }
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                webview.add_SourceChanged(
+                    &SourceChangedEventHandler::create(Box::new(move |_, _| {
+                        let _ = change.try_send(Event::Changed);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                webview.add_DocumentTitleChanged(
+                    &DocumentTitleChangedEventHandler::create(Box::new(move |_, _| {
+                        let _ = title.try_send(Event::Changed);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                webview.add_HistoryChanged(
+                    &HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                        let _ = history.try_send(Event::Changed);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                controller.add_GotFocus(
+                    &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                        let _ = focus.try_send(Event::Focus);
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                webview.add_NewWindowRequested(
+                    &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            args.SetHandled(true)?;
+                            let mut user = BOOL(0);
+                            args.IsUserInitiated(&mut user)?;
+                            if user.as_bool() {
+                                let mut url = PWSTR::null();
+                                args.Uri(&mut url)?;
+                                let url = CoTaskMemPWSTR::from(url).to_string();
+                                if let Some(url) = crate::sites::parse_address(&url) {
+                                    let _ = new_window.try_send(Event::New(url));
+                                }
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+                controller.add_AcceleratorKeyPressed(
+                    &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::*;
+                        if let Some(args) = args {
+                            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+                            let mut key = 0;
+                            args.KeyEventKind(&mut kind)?;
+                            args.VirtualKey(&mut key)?;
+                            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                                && GetKeyState(VK_MENU.0 as i32) >= 0
+                            {
+                                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                                if shift {
+                                    if !matches!(key, 0x44 | 0x42 | 0x54 | 9) {
+                                        return Ok(());
+                                    }
+                                    key += 0x100;
+                                } else if !matches!(
+                                    key,
+                                    0x4c | 0x54
+                                        | 0x57
+                                        | 0x52
+                                        | 0x44
+                                        | 9
+                                        | 0xbb
+                                        | 0xbd
+                                        | 0x30
+                                        | 0x6b
+                                        | 0x6d
+                                ) {
+                                    return Ok(());
+                                }
+                                args.SetHandled(true)?;
+                                let _ = tx.try_send(Event::Key(key));
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+            }
         }
-        // Block new popups (test browser does not implement them); never show
-        // permission or download dialogs for arbitrary webpage content.
         unsafe {
-            webview.add_NewWindowRequested(
-                &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
-                        args.SetHandled(true)?;
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
             webview.add_PermissionRequested(
                 &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
@@ -478,7 +540,45 @@ impl WebViewHost {
         if let Ok(mut s) = inner.try_borrow_mut() {
             eprintln!("[mugi-web] FAILED id={} {err}", s.id);
             s.status = format!("WebView2 failed: {err}");
+            if let Some(tx) = &s.events {
+                let _ = tx.try_send(Event::Failed);
+            }
         }
+    }
+
+    pub fn event_sender(&self) -> Option<async_channel::Sender<Event>> {
+        self.inner.borrow().events.clone()
+    }
+
+    pub fn subscribe(&self) -> async_channel::Receiver<Event> {
+        let (tx, rx) = async_channel::unbounded();
+        self.inner.borrow_mut().events = Some(tx);
+        rx
+    }
+
+    pub fn address_title(&self) -> Result<(String, String)> {
+        let view = self.webview().context("not ready")?;
+        unsafe {
+            let mut url = PWSTR::null();
+            view.Source(&mut url)?;
+            let url = CoTaskMemPWSTR::from(url).to_string();
+            let mut title = PWSTR::null();
+            view.DocumentTitle(&mut title)?;
+            Ok((url, CoTaskMemPWSTR::from(title).to_string()))
+        }
+    }
+
+    pub fn set_holes(&self, holes: Vec<[i32; 4]>, masks: Vec<crate::corners::Mask>) -> Result<()> {
+        let radius = {
+            let mut s = self.inner.borrow_mut();
+            if s.holes == holes && s.popup_masks == masks {
+                return Ok(());
+            }
+            s.holes = holes;
+            s.popup_masks = masks;
+            s.radius
+        };
+        self.apply_clip(radius)
     }
 
     pub fn resize(&self, x: i32, y: i32, width: i32, height: i32) -> Result<()> {
@@ -573,11 +673,12 @@ impl WebViewHost {
         Ok(())
     }
 
-    pub fn set_rounded(&self, radius: i32) -> Result<()> {
+    pub fn set_rounded(&self, radius: i32, rgb: [u8; 3]) -> Result<()> {
         let radius = radius.max(0);
         let changed = {
             let mut state = self.inner.borrow_mut();
-            let changed = state.radius != radius;
+            let changed = state.radius != radius || state.frame_rgb != rgb;
+            state.frame_rgb = rgb;
             state.radius = radius;
             changed
         };
@@ -596,8 +697,43 @@ impl WebViewHost {
             (s.id, s.child, s.bounds.2, s.bounds.3)
         };
         let radius = radius.min(w / 2).min(h / 2);
+        let radius = if self.controller().is_some() {
+            let mut corners = std::mem::take(&mut self.inner.borrow_mut().corners);
+            let rgb = self.inner.borrow().frame_rgb;
+            let masks = self.inner.borrow().popup_masks.clone();
+            let mut popups = std::mem::take(&mut self.inner.borrow_mut().popup_corners);
+            popups.resize_with(masks.len(), Default::default);
+            for (popup, mask) in popups.iter_mut().zip(masks) {
+                if let Err(error) = popup.arrange(child, mask) {
+                    *popup = Default::default();
+                    tracing::warn!(%error,"popup mask unavailable");
+                }
+            }
+            self.inner.borrow_mut().popup_corners = popups;
+            match corners.arrange(
+                child,
+                crate::corners::Mask {
+                    rect: [0, 0, w, h],
+                    radius,
+                    rgb,
+                    inside: false,
+                },
+            ) {
+                Ok(()) => {
+                    self.inner.borrow_mut().corners = corners;
+                    // Leave the entire antialiasing fringe inside the binary clip.
+                    radius / 2
+                }
+                Err(error) => {
+                    tracing::warn!(%error,"native corner mask unavailable");
+                    radius
+                }
+            }
+        } else {
+            radius
+        };
         unsafe {
-            if radius == 0 {
+            if radius == 0 && self.inner.borrow().holes.is_empty() {
                 if SetWindowRgn(child, None, true) == 0 {
                     return Err(anyhow!("clear child window region failed"));
                 }
@@ -607,6 +743,20 @@ impl WebViewHost {
                 if region.0.is_null() {
                     bail!("CreateRoundRectRgn failed");
                 }
+                // Adapted from Ternlet crates/webview-host/src/viewport.rs (MIT,
+                // docs/LICENSE-ternlet.txt). Keep disjoint popups independent.
+                for &[x, y, right, bottom] in &self.inner.borrow().holes {
+                    let hole = CreateRectRgn(x, y, right, bottom);
+                    let ok = !hole.0.is_null()
+                        && CombineRgn(Some(region), Some(region), Some(hole), RGN_DIFF).0 != 0;
+                    if !hole.0.is_null() {
+                        let _ = DeleteObject(HGDIOBJ(hole.0));
+                    }
+                    if !ok {
+                        let _ = DeleteObject(HGDIOBJ(region.0));
+                        bail!("popup region failed");
+                    }
+                }
                 if SetWindowRgn(child, Some(region), true) == 0 {
                     let _ = DeleteObject(HGDIOBJ(region.0));
                     bail!("SetWindowRgn failed");
@@ -615,6 +765,69 @@ impl WebViewHost {
         }
         eprintln!("[mugi-web] clip id={id} radius={radius}");
         Ok(())
+    }
+
+    // OpenArc page_extras.rs uses stable engine entry IDs, not a second URL stack.
+    pub fn read_history(&self) -> Result<()> {
+        let tx = self
+            .inner
+            .borrow()
+            .events
+            .clone()
+            .context("missing receiver")?;
+        let view = self.webview().context("not ready")?;
+        unsafe {
+            view.CallDevToolsProtocolMethod(
+                w!("Page.getNavigationHistory"),
+                w!("{}"),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    move |result, json| {
+                        if result.is_ok() {
+                            if let Ok(history) = serde_json::from_str(&json) {
+                                let _ = tx.try_send(Event::History(history));
+                            }
+                        }
+                        Ok(())
+                    },
+                )),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn jump(&self, id: i64) -> Result<()> {
+        let view = self.webview().context("not ready")?;
+        let params = serde_json::json!({"entryId":id}).to_string();
+        unsafe {
+            view.CallDevToolsProtocolMethod(
+                w!("Page.navigateToHistoryEntry"),
+                &HSTRING::from(params),
+                &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self) -> Result<()> {
+        let view = self.webview().context("not ready")?;
+        unsafe {
+            view.Stop()?;
+        }
+        Ok(())
+    }
+
+    pub fn zoom_step(&self, step: i32) -> Result<()> {
+        let mut factor = 1.;
+        if let Some(c) = self.controller() {
+            unsafe {
+                c.ZoomFactor(&mut factor)?;
+            }
+        }
+        self.set_zoom(if step == 0 {
+            1.
+        } else {
+            (factor + step as f64 * 0.1).clamp(0.25, 3.)
+        })
     }
 
     pub fn set_zoom(&self, factor: f64) -> Result<()> {
@@ -689,21 +902,11 @@ impl WebViewHost {
     }
 
     pub fn navigate(&self, url: &str) -> Result<()> {
-        // This is a local test harness, not a general browser URL parser.
         let url = url.trim();
         if !(url.starts_with("https://") || url.starts_with("http://") || url == "about:blank") {
-            bail!("QA only accepts explicit HTTP(S) URLs");
+            bail!("WebView accepts explicit HTTP(S) URLs");
         }
-        self.load(Navigation::Url(url.to_owned()))
-    }
-
-    pub fn navigate_test_page(&self) -> Result<()> {
-        self.load(Navigation::Test)
-    }
-
-    /// Render application-owned offline content in the current tab.
-    pub fn navigate_html(&self, html: &str) -> Result<()> {
-        self.load(Navigation::Html(html.into()))
+        self.load(url.to_owned())
     }
 
     pub fn can_go_back(&self) -> Result<bool> {
@@ -723,7 +926,9 @@ impl WebViewHost {
     pub fn go_back(&self) -> Result<()> {
         let view = self.webview().context("WebView2 is not ready")?;
         if self.can_go_back()? {
-            unsafe { view.GoBack()?; }
+            unsafe {
+                view.GoBack()?;
+            }
         }
         Ok(())
     }
@@ -731,18 +936,22 @@ impl WebViewHost {
     pub fn go_forward(&self) -> Result<()> {
         let view = self.webview().context("WebView2 is not ready")?;
         if self.can_go_forward()? {
-            unsafe { view.GoForward()?; }
+            unsafe {
+                view.GoForward()?;
+            }
         }
         Ok(())
     }
 
     pub fn reload(&self) -> Result<()> {
         let view = self.webview().context("WebView2 is not ready")?;
-        unsafe { view.Reload()?; }
+        unsafe {
+            view.Reload()?;
+        }
         Ok(())
     }
 
-    fn load(&self, target: Navigation) -> Result<()> {
+    fn load(&self, target: String) -> Result<()> {
         let webview = {
             let mut s = self.inner.borrow_mut();
             if s.closed {
@@ -756,11 +965,7 @@ impl WebViewHost {
         };
         if let Some(w) = webview {
             unsafe {
-                match target {
-                    Navigation::Url(url) => w.Navigate(&HSTRING::from(url))?,
-                    Navigation::Test => w.NavigateToString(&HSTRING::from(TEST_HTML))?,
-                    Navigation::Html(html) => w.NavigateToString(&HSTRING::from(html))?,
-                }
+                w.Navigate(&HSTRING::from(target))?;
             }
         }
         Ok(())
@@ -793,6 +998,8 @@ impl WebViewHost {
             }
             s.closed = true;
             s.status = "Closed".into();
+            s.popup_corners.clear();
+            s.corners = Default::default();
             (
                 s.id,
                 s.child,
@@ -817,4 +1024,3 @@ impl WebViewHost {
         Ok(())
     }
 }
-

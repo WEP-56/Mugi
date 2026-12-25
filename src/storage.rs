@@ -1,201 +1,196 @@
-use anyhow::{Context, Result};
-use rusqlite::{Connection, params};
+use crate::{
+    theme::ThemeMode,
+    workspace::{Space, SpaceData, ToolbarMode, Workspace},
+};
+use anyhow::{Context, Result, ensure};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, path::PathBuf};
 
-use crate::browser::{Bookmark, Space, TabRecord};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Settings {
-    pub theme: String,
-    pub sidebar_open: bool,
-    pub active_space: String,
+#[derive(Serialize, Deserialize)]
+struct Index {
+    spaces: Vec<String>,
+    current: String,
+    theme: ThemeMode,
+    toolbar_mode: ToolbarMode,
+    next_seq: u64,
 }
 
-impl Default for Settings {
-    fn default() -> Self {
-        Self { theme: "dark".into(), sidebar_open: true, active_space: "work".into() }
+pub fn root() -> Result<PathBuf> {
+    Ok(
+        PathBuf::from(std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA unavailable")?)
+            .join("Mugi"),
+    )
+}
+
+// Keep the old unpartitioned mugi.sqlite3 and settings.toml untouched.
+pub struct Store {
+    root: PathBuf,
+    last: HashMap<String, Vec<u8>>,
+    index: String,
+}
+impl Store {
+    fn path(&self, id: &str) -> Result<PathBuf> {
+        ensure!(
+            id.starts_with("space-") && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+            "invalid space id"
+        );
+        Ok(self.root.join("spaces").join(id).join("state.sqlite3"))
+    }
+    pub fn open(root: PathBuf) -> Result<(Self, Workspace)> {
+        fs::create_dir_all(&root)?;
+        let path = root.join("spaces.toml");
+        let mut store = Self {
+            root,
+            index: String::new(),
+            last: HashMap::new(),
+        };
+        if !path.try_exists()? {
+            let w = Workspace::initial();
+            store.save(&w)?;
+            return Ok((store, w));
+        }
+        store.index = fs::read_to_string(path)?;
+        let index: Index = toml::from_str(&store.index)?;
+        ensure!(
+            index.spaces.contains(&index.current),
+            "active space missing"
+        );
+        let mut w = Workspace {
+            spaces: vec![],
+            current: index.current,
+            theme: index.theme,
+            toolbar_mode: index.toolbar_mode,
+            next_seq: index.next_seq,
+            data: HashMap::new(),
+        };
+        for id in index.spaces {
+            let db = Connection::open_with_flags(
+                store.path(&id)?,
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            let raw: Vec<u8> =
+                db.query_row("SELECT body FROM session WHERE id=1", [], |r| r.get(0))?;
+            let (space, mut data, seq): (Space, SpaceData, u64) = serde_json::from_slice(&raw)?;
+            ensure!(
+                space.id == id && !w.data.contains_key(&id),
+                "space mismatch"
+            );
+            w.next_seq = w.next_seq.max(seq);
+            w.spaces.push(space);
+            data.initialize_favorites(&id);
+            w.data.insert(id.clone(), data);
+            store.last.insert(id, raw);
+        }
+        Ok((store, w))
+    }
+    pub fn save(&mut self, w: &Workspace) -> Result<()> {
+        let index = toml::to_string(&Index {
+            spaces: w.spaces.iter().map(|s| s.id.clone()).collect(),
+            current: w.current.clone(),
+            theme: w.theme,
+            toolbar_mode: w.toolbar_mode,
+            next_seq: w.next_seq,
+        })?;
+        for space in &w.spaces {
+            let id = &space.id;
+            let raw = serde_json::to_vec(&(space, &w.data[id], w.next_seq))?;
+            if self.last.get(id) == Some(&raw) {
+                continue;
+            }
+            let path = self.path(id)?;
+            fs::create_dir_all(path.parent().unwrap())?;
+            let db = Connection::open(path)?;
+            db.execute_batch("CREATE TABLE IF NOT EXISTS session(id INTEGER PRIMARY KEY CHECK(id=1),body BLOB NOT NULL)")?;
+            db.execute("INSERT OR REPLACE INTO session VALUES (1,?1)", [&raw])?;
+            self.last.insert(id.clone(), raw);
+        }
+        if self.index != index {
+            let tmp = self.root.join("spaces.toml.tmp");
+            fs::write(&tmp, &index)?;
+            fs::rename(tmp, self.root.join("spaces.toml"))?;
+            self.index = index;
+        }
+        self.last.retain(|id, _| w.data.contains_key(id));
+        Ok(())
     }
 }
 
-pub struct Database {
-    conn: Connection,
-    pub directory: PathBuf,
-    settings_path: PathBuf,
-}
-
-pub fn data_directory() -> Result<PathBuf> {
-    let root = std::env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .context("LOCALAPPDATA is not available")?;
-    Ok(root.join("Mugi"))
-}
-
-impl Database {
-    pub fn open(directory: PathBuf) -> Result<(Self, Settings, Vec<Space>, Vec<TabRecord>, Vec<Bookmark>, Vec<TabRecord>)> {
-        fs::create_dir_all(&directory).with_context(|| format!("create {}", directory.display()))?;
-        let path = directory.join("mugi.sqlite3");
-        let conn = Connection::open(&path).with_context(|| format!("open {}", path.display()))?;
-        conn.busy_timeout(std::time::Duration::from_secs(3))?;
-        conn.execute_batch("PRAGMA foreign_keys=ON;
-            CREATE TABLE IF NOT EXISTS spaces (
-                id TEXT PRIMARY KEY, name TEXT NOT NULL, glyph TEXT NOT NULL, position INTEGER NOT NULL,
-                active_tab TEXT NOT NULL DEFAULT ''
-            );
-            CREATE TABLE IF NOT EXISTS tabs (
-                id TEXT PRIMARY KEY, space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
-                url TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL, position INTEGER NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS tabs_by_space ON tabs(space_id, pinned, position);
-            CREATE TABLE IF NOT EXISTS bookmarks (
-                id INTEGER PRIMARY KEY, title TEXT NOT NULL, url TEXT NOT NULL UNIQUE, position INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS recently_closed (
-                id INTEGER PRIMARY KEY, tab_id TEXT NOT NULL, space_id TEXT NOT NULL,
-                url TEXT NOT NULL, title TEXT NOT NULL, pinned INTEGER NOT NULL, position INTEGER NOT NULL,
-                closed_at INTEGER NOT NULL
-            );");
-
-        let settings_path = directory.join("settings.toml");
-        let mut settings = if settings_path.exists() {
-            let text = fs::read_to_string(&settings_path).context("read settings.toml")?;
-            toml::from_str(&text).context("parse settings.toml")?
-        } else { Settings::default() };
-
-        let count: i64 = conn.query_row("SELECT COUNT(*) FROM spaces", [], |row| row.get(0))?;
-        if count == 0 {
-            let (spaces, tabs, bookmarks) = default_data();
-            let db = Self { conn, directory, settings_path };
-            db.save(&spaces, &tabs, &bookmarks, &[])?;
-            settings.active_space = "work".into();
-            db.save_settings(&settings)?;
-            return Ok((db, settings, spaces, tabs, bookmarks, Vec::new()));
-        }
-
-        let mut spaces = Vec::new();
-        {
-            let mut query = conn.prepare("SELECT id,name,glyph,active_tab FROM spaces ORDER BY position")?;
-            let rows = query.query_map([], |row| Ok(Space {
-                id: row.get(0)?, name: row.get(1)?, glyph: row.get(2)?, active: row.get(3)?,
-                pinned: Vec::new(), today: Vec::new(),
-            }))?;
-            for row in rows { spaces.push(row?); }
-        }
-        let mut tabs = Vec::new();
-        {
-            let mut query = conn.prepare("SELECT id,space_id,url,title,pinned FROM tabs ORDER BY space_id,pinned DESC,position")?;
-            let rows = query.query_map([], |row| Ok(TabRecord {
-                id: row.get(0)?, space_id: row.get(1)?, url: row.get(2)?, title: row.get(3)?, pinned: row.get::<_,i64>(4)? != 0,
-                host: None,
-            }))?;
-            for row in rows { tabs.push(row?); }
-        }
-        for space in &mut spaces {
-            space.pinned = tabs.iter().filter(|tab| tab.space_id == space.id && tab.pinned).map(|tab| tab.id.clone()).collect();
-            space.today = tabs.iter().filter(|tab| tab.space_id == space.id && !tab.pinned).map(|tab| tab.id.clone()).collect();
-            if !space.pinned.iter().chain(&space.today).any(|id| id == &space.active) {
-                space.active = space.today.first().or(space.pinned.first()).cloned().unwrap_or_default();
-            }
-        }
-        let bookmarks = {
-            let mut query = conn.prepare("SELECT id,title,url FROM bookmarks ORDER BY position")?;
-            let rows = query.query_map([], |row| Ok(Bookmark {
-                id: row.get(0)?, title: row.get(1)?, url: row.get(2)?,
-            }))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-        let archive = {
-            let mut query = conn.prepare("SELECT tab_id,space_id,url,title,pinned FROM recently_closed ORDER BY closed_at DESC,id DESC LIMIT 30")?;
-            let rows = query.query_map([], |row| Ok(TabRecord {
-                id: row.get(0)?, space_id: row.get(1)?, url: row.get(2)?, title: row.get(3)?, pinned: row.get::<_,i64>(4)? != 0,
-                host: None,
-            }))?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()?
-        };
-
-        if !spaces.iter().any(|space| space.id == settings.active_space) {
-            settings.active_space = spaces.first().map(|space| space.id.clone()).unwrap_or_else(|| "work".into());
-        }
-        let db = Self { conn, directory, settings_path };
-        Ok((db, settings, spaces, tabs, bookmarks, archive))
-    }
-
-    pub fn save(&self, spaces: &[Space], tabs: &[TabRecord], bookmarks: &[Bookmark], archive: &[TabRecord]) -> Result<()> {
-        let tx = self.conn.unchecked_transaction()?;
-        tx.execute("DELETE FROM tabs", [])?;
-        tx.execute("DELETE FROM spaces", [])?;
-        for (position, space) in spaces.iter().enumerate() {
-            tx.execute("INSERT INTO spaces(id,name,glyph,position,active_tab) VALUES(?1,?2,?3,?4,?5)",
-                params![space.id, space.name, space.glyph, position as i64, space.active])?;
-        }
-        for space in spaces {
-            for (pinned, ids) in [(true, &space.pinned), (false, &space.today)] {
-                for (position, id) in ids.iter().enumerate() {
-                    if let Some(tab) = tabs.iter().find(|tab| &tab.id == id) {
-                        tx.execute("INSERT INTO tabs(id,space_id,url,title,pinned,position) VALUES(?1,?2,?3,?4,?5,?6)",
-                            params![tab.id, space.id, tab.url, tab.title, pinned as i64, position as i64])?;
-                    }
-                }
-            }
-        }
-        tx.execute("DELETE FROM bookmarks", [])?;
-        for (position, bookmark) in bookmarks.iter().enumerate() {
-            tx.execute("INSERT INTO bookmarks(id,title,url,position) VALUES(?1,?2,?3,?4)",
-                params![bookmark.id, bookmark.title, bookmark.url, position as i64])?;
-        }
-        tx.execute("DELETE FROM recently_closed", [])?;
-        for (position, tab) in archive.iter().take(30).enumerate() {
-            tx.execute("INSERT INTO recently_closed(tab_id,space_id,url,title,pinned,position,closed_at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-                params![tab.id, tab.space_id, tab.url, tab.title, tab.pinned as i64, position as i64, (30 - position) as i64])?;
-        }
-        tx.commit()?;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workspace::{Placement, SpaceIcon};
+    #[test]
+    fn favorite_defaults_are_per_space_and_seeded_once() -> Result<()> {
+        let mut w = Workspace::initial();
+        let first = w.current.clone();
+        assert_eq!(
+            w.favorites
+                .iter()
+                .map(|f| f.title.as_str())
+                .collect::<Vec<_>>(),
+            ["GitHub", "ChatGPT", "Figma", "Gmail"]
+        );
+        let mut old = serde_json::to_value(&*w)?;
+        old.as_object_mut().unwrap().remove("favorites_initialized");
+        old["favorites"] = serde_json::json!([]);
+        let mut migrated: SpaceData = serde_json::from_value(old.clone())?;
+        migrated.initialize_favorites(&first);
+        assert_eq!(migrated.favorites.len(), 4);
+        migrated.favorites.clear();
+        let mut reloaded: SpaceData = serde_json::from_slice(&serde_json::to_vec(&migrated)?)?;
+        reloaded.initialize_favorites(&first);
+        assert!(reloaded.favorites.is_empty());
+        old["favorites"] =
+            serde_json::json!([{"id":"custom","title":"Mine","url":"https://example.org/"}]);
+        let mut custom: SpaceData = serde_json::from_value(old)?;
+        custom.initialize_favorites(&first);
+        assert_eq!(custom.favorites.len(), 1);
+        assert_eq!(custom.favorites[0].id, "custom");
+        w.favorites.clear();
+        w.create_space("B".into(), SpaceIcon::Box);
+        assert_eq!(w.favorites.len(), 4);
+        assert!(w.data[&first].favorites.is_empty());
         Ok(())
     }
 
-    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
-        let text = toml::to_string_pretty(settings)?;
-        let temporary = self.settings_path.with_extension("toml.tmp");
-        fs::write(&temporary, text)?;
-        if self.settings_path.exists() { fs::remove_file(&self.settings_path)?; }
-        fs::rename(temporary, &self.settings_path)?;
+    #[test]
+    fn independent_spaces_survive_restart() -> Result<()> {
+        let root = std::env::temp_dir().join(format!(
+            "mugi-store-{}-{}",
+            std::process::id(),
+            crate::workspace::now_ms()
+        ));
+        let (mut db, mut w) = Store::open(root.clone())?;
+        let a = w.current.clone();
+        let url = "https://example.org/";
+        let tab = w.open_tab(url.into(), "today", false, None);
+        w.add_bookmark_item("A".into(), url.into(), "bm-root");
+        let b = w.create_space("B".into(), SpaceIcon::Box);
+        assert!(w.tabs.is_empty() && w.bookmarks.is_empty());
+        w.add_bookmark_item("B".into(), url.into(), "bm-root");
+        w.current = a.clone();
+        w.move_item(
+            &tab,
+            Placement {
+                list: "today".into(),
+                index: None,
+                space_id: Some(b.clone()),
+            },
+        );
+        assert_eq!(w.current_tab_ids(), vec![tab.clone()]);
+        w.close_tabs(&[tab]);
+        w.current = b.clone();
+        db.save(&w)?;
+        let (_, mut w) = Store::open(root.clone())?;
+        assert_eq!(w.current, b);
+        assert_eq!(w.find_bookmark_by_url(url).unwrap().title, "B");
+        assert!(w.archive.is_empty());
+        w.current = a;
+        assert_eq!(w.find_bookmark_by_url(url).unwrap().title, "A");
+        assert_eq!(w.archive.len(), 1);
+        assert!(db.path("../bad").is_err());
+        fs::remove_dir_all(root)?;
         Ok(())
     }
-
-    pub fn asset_directory(&self) -> &Path { &self.directory }
-}
-
-pub fn default_data() -> (Vec<Space>, Vec<TabRecord>, Vec<Bookmark>) {
-    let spaces = vec![
-        Space { id: "personal".into(), name: "个人空间".into(), glyph: "⌂".into(), pinned: vec!["pinterest".into(), "medium".into()], today: vec!["personal-unsplash".into(), "notion".into()], active: "personal-unsplash".into() },
-        Space { id: "work".into(), name: "工作空间".into(), glyph: "▣".into(), pinned: vec!["github".into(), "linear".into()], today: vec!["newtab".into(), "awwwards".into(), "forma".into(), "unsplash".into(), "wikipedia".into()], active: "newtab".into() },
-        Space { id: "explore".into(), name: "探索".into(), glyph: "◉".into(), pinned: vec!["dribbble".into(), "framer".into()], today: vec!["arena".into(), "explore-awwwards".into()], active: "arena".into() },
-    ];
-    let seeds = [
-        ("pinterest", "personal", "Pinterest", "https://www.pinterest.com/", true),
-        ("medium", "personal", "Medium", "https://medium.com/", true),
-        ("personal-unsplash", "personal", "Unsplash", "https://unsplash.com/", false),
-        ("notion", "personal", "Notion", "https://www.notion.so/", false),
-        ("github", "work", "GitHub · Mugi", "https://github.com/", true),
-        ("linear", "work", "Linear", "https://linear.app/", true),
-        ("newtab", "work", "新建标签页", "mugi://newtab/", false),
-        ("awwwards", "work", "Awwwards", "https://www.awwwards.com/", false),
-        ("forma", "work", "Forma® Studio", "https://forma.studio/", false),
-        ("unsplash", "work", "Unsplash", "https://unsplash.com/", false),
-        ("wikipedia", "work", "维基百科", "https://zh.wikipedia.org/wiki/安藤忠雄", false),
-        ("dribbble", "explore", "Dribbble", "https://dribbble.com/", true),
-        ("framer", "explore", "Framer", "https://www.framer.com/", true),
-        ("arena", "explore", "Are.na", "https://www.are.na/", false),
-        ("explore-awwwards", "explore", "Awwwards", "https://www.awwwards.com/", false),
-    ];
-    let tabs = seeds.into_iter().map(|(id, space_id, title, url, pinned)| TabRecord {
-        id: id.into(), space_id: space_id.into(), url: url.into(), title: title.into(), pinned, host: None,
-    }).collect();
-    let bookmarks = [
-        ("GitHub", "https://github.com/"),
-        ("ChatGPT", "https://chatgpt.com/"),
-        ("Figma", "https://www.figma.com/"),
-        ("Gmail", "https://mail.google.com/"),
-    ].into_iter().enumerate().map(|(id,(title,url))| Bookmark { id: id as i64 + 1, title: title.into(), url: url.into() }).collect();
-    (spaces, tabs, bookmarks)
 }
