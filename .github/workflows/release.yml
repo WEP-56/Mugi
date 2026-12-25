@@ -51,5 +51,5 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $base = "target/dist/Mugi-$tag-windows-x64"
-          $options = if ($tag.Contains('-')) { @('--prerelease', '--latest=false') } else { @('--latest') }
+          [string[]]$options = if ($tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
           gh release create $tag "$base-Setup.exe" "$base-Portable.zip" --repo $env:GITHUB_REPOSITORY --verify-tag --title "Mugi $tag" --notes-from-tag @options
