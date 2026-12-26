@@ -139,6 +139,7 @@ impl MugiApp {
                     self.render_bookmark_editor(item_id.as_deref(), &parent_id, theme, m, cx)
                 }
                 Panel::Activity(media) => self.activity_panel(media, theme, m, cx),
+                Panel::Extension => self.extension_popup(theme, window, cx),
                 Panel::Settings => self.settings_popup(theme, window, cx),
                 Panel::Find => self.render_find_panel(theme, m, cx),
                 Panel::Archive => self.render_archive_panel(theme, m, cx),
@@ -298,7 +299,12 @@ impl MugiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let actions = self.build_menu_actions(kind, point, target_id, m, window);
-        let menu_w: f32 = 246.0_f32.min((m.width - 20.0).max(180.0));
+        let menu_w: f32 = (if kind == MenuKind::App {
+            266.0_f32
+        } else {
+            246.0_f32
+        })
+        .min((m.width - 20.0).max(180.0));
         let picker = kind == MenuKind::Spaces;
         let max_h = if picker {
             (m.height - 76.).clamp(84., 372.)
@@ -366,7 +372,7 @@ impl MugiApp {
                     .cursor_pointer()
                     .child(crate::motion::hover_fill(7., frame))
                     .hover(move |s| s.text_color(ink))
-                    .when(picker, |d| d.flex_none())
+                    .flex_none()
                     .when(current, |d| d.bg(frame))
                     .when_some(space, |d, space| {
                         let sid = space.id.clone();
@@ -395,7 +401,7 @@ impl MugiApp {
             );
         }
 
-        if picker {
+        if picker || est_h >= max_h {
             popup
                 .child(
                     div()
@@ -405,7 +411,7 @@ impl MugiApp {
                         .w_full()
                         .max_h(px(max_h - 12.))
                         .overflow_y_scroll()
-                        .track_scroll(&self.space_scroll)
+                        .when(picker, |list| list.track_scroll(&self.space_scroll))
                         .children(rows),
                 )
                 .into_any_element()
@@ -422,7 +428,7 @@ impl MugiApp {
         m: &LayoutMetrics,
         window: &Window,
     ) -> Vec<MenuAction> {
-        let space = self.workspace.current_space();
+        let space = self.workspace.layout();
         let active = self.workspace.active_tab();
         let sidebar_visible = if m.narrow {
             self.peek
@@ -432,6 +438,7 @@ impl MugiApp {
         let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
         let split_on = space.split.is_some();
 
+        let private = self.workspace.is_private();
         let new_tab = || {
             MenuAction::ui("icons/ui/plus.svg", "新建标签页", |this, w, cx| {
                 this.open_command(CommandMode::New, None, w, cx);
@@ -514,7 +521,7 @@ impl MugiApp {
                     "分屏浏览"
                 },
                 move |this, w, cx| {
-                    if this.workspace.current_space().split.is_none() {
+                    if this.workspace.layout().split.is_none() {
                         if let (Some(tid), Some(aid)) = (tab_id.as_deref(), active_id.as_deref()) {
                             if tid != aid {
                                 this.select_tab(tid, true, cx);
@@ -533,26 +540,58 @@ impl MugiApp {
                 let dark = self.workspace.theme == ThemeMode::Dark;
                 let mut items = vec![
                     new_tab(),
-                    new_bookmark(),
-                    new_bm_folder(),
-                    new_space(),
-                    MenuAction::ui(
-                        "icons/ui/sliders-horizontal.svg",
-                        "设置",
-                        |this, w, cx| this.settings(w, cx),
-                    )
-                    .key("Ctrl ,"),
+                    MenuAction::ui("icons/ui/window.svg", "新建窗口", |a, _, cx| {
+                        a.new_window(false, cx)
+                    })
+                    .key("Ctrl N"),
+                    MenuAction::ui("icons/ui/private.svg", "新建无痕窗口", |a, _, cx| {
+                        a.new_window(true, cx)
+                    })
+                    .key("Ctrl Shift N"),
+                ];
+                if !private {
+                    items.extend([
+                        new_bookmark(),
+                        new_bm_folder(),
+                        new_space(),
+                        MenuAction::ui(
+                            "icons/ui/sliders-horizontal.svg",
+                            "设置",
+                            |this, w, cx| this.settings(w, cx),
+                        )
+                        .key("Ctrl ,"),
+                    ]);
+                }
+                items.extend([
                     MenuAction::ui("icons/ui/moon.svg", "深色模式", |this, _w, cx| {
                         this.toggle_theme(cx);
                     })
                     .with_checked(dark),
                     toolbar_toggle(),
                     sidebar_toggle(),
-                ];
+                ]);
                 if active.is_some() {
+                    for (i, p) in crate::extensions::CATALOG.into_iter().enumerate() {
+                        if self.extensions.enabled(p) {
+                            items.push(
+                                MenuAction::ui(
+                                    [
+                                        "icons/ui/globe-2.svg",
+                                        "icons/ui/minus.svg",
+                                        "icons/ui/code-xml.svg",
+                                    ][i],
+                                    p.name,
+                                    move |a, w, cx| a.open_extension(i, "", w, cx),
+                                )
+                                .key(p.shortcut),
+                            );
+                        }
+                    }
                     items.push(split_item(None));
                 }
-                items.push(archive_item());
+                if !private {
+                    items.push(archive_item());
+                }
                 items.push(
                     MenuAction::ui("icons/ui/download.svg", "下载管理", |this, w, cx| {
                         this.open_activity(false, w, cx)
@@ -607,6 +646,7 @@ impl MugiApp {
                 }
                 items
             }
+            MenuKind::Add if private => vec![new_tab(), new_folder(), toolbar_toggle()],
             MenuKind::Add => {
                 let mut items = vec![
                     new_tab(),
@@ -869,8 +909,8 @@ impl MugiApp {
             MenuKind::Space => {
                 let target = target_id
                     .and_then(|id| self.workspace.space_by_id(id))
-                    .unwrap_or(space);
-                let is_current = target.id == space.id;
+                    .unwrap_or_else(|| self.workspace.current_space());
+                let is_current = target.id == self.workspace.current;
                 let sid_edit = target.id.clone();
                 let sid_switch = target.id.clone();
                 let mut items = vec![MenuAction::ui(
@@ -1091,6 +1131,9 @@ impl MugiApp {
                 )
                 .key("Ctrl Shift D");
 
+                if private && kind == MenuKind::Site {
+                    return vec![copy_act, pin_act, toolbar_toggle()];
+                }
                 if kind == MenuKind::Site {
                     let url_ext = url.clone();
                     let mut items = vec![
@@ -1146,7 +1189,6 @@ impl MugiApp {
                         this.begin_rename(&id_ren, &title_ren, w, cx);
                     })
                     .key("F2"),
-                    bm_act,
                     MenuAction::ui(
                         "icons/ui/square-stack.svg",
                         "移动到",
@@ -1156,6 +1198,9 @@ impl MugiApp {
                     )
                     .with_next(),
                 ];
+                if !private {
+                    items.insert(2, bm_act);
+                }
                 {
                     let id = tab_id.clone();
                     items.insert(
@@ -1194,7 +1239,11 @@ impl MugiApp {
                 }
                 let mut arch = MenuAction::ui(
                     "icons/ui/archive.svg",
-                    "归档标签页",
+                    if private {
+                        "关闭标签页"
+                    } else {
+                        "归档标签页"
+                    },
                     move |this, _w, cx| this.close_tab(&id_arch, true, cx),
                 );
                 if !pinned {
@@ -1236,7 +1285,7 @@ impl MugiApp {
                             run: Rc::new(move |this, _, _| {
                                 if let Some(p) = this
                                     .live
-                                    .get(&this.workspace.current_space().active)
+                                    .get(&this.workspace.layout().active)
                                     .filter(|p| p.generation == generation)
                                 {
                                     let _ = p.host.jump(entry_id);
@@ -1277,7 +1326,7 @@ impl MugiApp {
             ));
         }
 
-        let space = self.workspace.current_space();
+        let space = self.workspace.layout();
         let ids: Vec<String> = self
             .workspace
             .current_tab_ids()
@@ -1411,38 +1460,43 @@ impl MugiApp {
                         Rc::new(|this, _w, cx| this.toggle_toolbar_mode(cx)),
                     ),
                     (
-                        MenuIcon::Ui("icons/ui/star.svg"),
-                        "添加收藏".to_string(),
-                        Rc::new(|this, w, cx| {
-                            this.open_bookmark_editor(None, "bm-root", None, None, w, cx);
-                        }),
-                    ),
-                    (
-                        MenuIcon::Ui("icons/ui/folder-plus.svg"),
-                        "新建收藏文件夹".to_string(),
-                        Rc::new(|this, w, cx| this.new_bookmark_folder("bm-root", w, cx)),
-                    ),
-                    (
-                        MenuIcon::Ui("icons/ui/folder-plus.svg"),
-                        "新建固定文件夹".to_string(),
-                        Rc::new(|this, w, cx| this.new_pinned_folder(w, cx)),
-                    ),
-                    (
-                        MenuIcon::Ui("icons/ui/circle-plus.svg"),
-                        "新建空间".to_string(),
-                        Rc::new(|this, w, cx| this.open_space_editor(None, w, cx)),
-                    ),
-                    (
-                        MenuIcon::Ui("icons/ui/archive.svg"),
-                        "已归档的标签页".to_string(),
-                        Rc::new(|this, w, cx| this.open_archive(w, cx)),
-                    ),
-                    (
                         MenuIcon::Ui("icons/ui/panel-left.svg"),
                         "切换侧边栏".to_string(),
                         Rc::new(|this, _w, cx| this.toggle_sidebar(cx)),
                     ),
                 ];
+                if !self.workspace.is_private() {
+                    let ordinary: Vec<(MenuIcon, String, MenuCallback)> = vec![
+                        (
+                            MenuIcon::Ui("icons/ui/star.svg"),
+                            "添加收藏".to_string(),
+                            Rc::new(|this, w, cx| {
+                                this.open_bookmark_editor(None, "bm-root", None, None, w, cx);
+                            }),
+                        ),
+                        (
+                            MenuIcon::Ui("icons/ui/folder-plus.svg"),
+                            "新建收藏文件夹".to_string(),
+                            Rc::new(|this, w, cx| this.new_bookmark_folder("bm-root", w, cx)),
+                        ),
+                        (
+                            MenuIcon::Ui("icons/ui/folder-plus.svg"),
+                            "新建固定文件夹".to_string(),
+                            Rc::new(|this, w, cx| this.new_pinned_folder(w, cx)),
+                        ),
+                        (
+                            MenuIcon::Ui("icons/ui/circle-plus.svg"),
+                            "新建空间".to_string(),
+                            Rc::new(|this, w, cx| this.open_space_editor(None, w, cx)),
+                        ),
+                        (
+                            MenuIcon::Ui("icons/ui/archive.svg"),
+                            "已归档的标签页".to_string(),
+                            Rc::new(|this, w, cx| this.open_archive(w, cx)),
+                        ),
+                    ];
+                    commands.extend(ordinary);
+                }
                 for s in &self.workspace.spaces {
                     if s.id != self.workspace.current {
                         let sid = s.id.clone();
@@ -2190,8 +2244,24 @@ impl MugiApp {
         let ink = theme.ink;
         let muted = theme.muted;
 
-        let mut rows = div().flex().flex_col().w_full();
+        let mut rows = div()
+            .id("shortcuts-list")
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_h(px(m.height - 120.))
+            .overflow_y_scroll();
         for (label, keys) in SHORTCUTS {
+            if self.workspace.is_private()
+                && matches!(*keys, "Alt 1-9" | "Ctrl Shift D" | "Ctrl Shift T")
+            {
+                continue;
+            }
+            let label = if self.workspace.is_private() && *keys == "F2" {
+                "重命名标签"
+            } else {
+                *label
+            };
             rows = rows.child(
                 div()
                     .min_h(px(34.0))
@@ -2200,7 +2270,7 @@ impl MugiApp {
                     .items_center()
                     .justify_between()
                     .text_size(px(13.0))
-                    .child(*label)
+                    .child(label)
                     .child(kbd_badge(*keys, muted)),
             );
         }

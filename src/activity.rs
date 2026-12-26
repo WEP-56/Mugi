@@ -23,7 +23,7 @@ pub struct Media {
     pub volume: f32,
     pub rate: f32,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Download {
     pub id: String,
     pub path: String,
@@ -291,14 +291,28 @@ impl MugiApp {
                 }
             }
             "cancel" | "pause" | "resume" => {
-                let Some(t) = self.activity.transfers.get_mut(id) else {
+                let op = self
+                    .activity
+                    .transfers
+                    .get(id)
+                    .map(|t| t.op.clone())
+                    .or_else(|| {
+                        self.normal_peers(cx).iter().find_map(|peer| {
+                            peer.read(cx)
+                                .activity
+                                .transfers
+                                .get(id)
+                                .map(|t| t.op.clone())
+                        })
+                    });
+                let Some(op) = op else {
                     return;
                 };
                 let result = unsafe {
                     match action {
-                        "pause" => t.op.Pause(),
-                        "resume" => t.op.Resume(),
-                        _ => t.op.Cancel(),
+                        "pause" => op.Pause(),
+                        "resume" => op.Resume(),
+                        _ => op.Cancel(),
                     }
                 };
                 if result.is_err() {
@@ -327,7 +341,7 @@ impl MugiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if on && self.workspace.current_space().active != id {
+        if on && self.workspace.layout().active != id {
             return;
         }
         let mut next = self.activity.fullscreen.clone();
@@ -356,7 +370,7 @@ impl MugiApp {
     }
     pub fn sync_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = &self.activity.fullscreen.page {
-            if id != &self.workspace.current_space().active
+            if id != &self.workspace.layout().active
                 || !self.live.get(id).is_some_and(|p| !p.failed)
             {
                 self.exit_fullscreen(window, cx);

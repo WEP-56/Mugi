@@ -109,6 +109,11 @@ pub struct Entry {
 
 #[derive(Clone, Debug)]
 pub enum Event {
+    Ready,
+    Extension(usize, &'static str),
+    Dismiss,
+    PopupHeight(u32),
+    ExtensionChanged(String),
     Changed,
     Favicon(String, Vec<u8>),
     Playing(bool),
@@ -128,7 +133,8 @@ pub enum Event {
 }
 
 struct Inner {
-    web_passwords: bool,
+    private: bool,
+    web_passwords: Option<bool>,
     web_passwords_failed: bool,
     colors: Option<Colors>,
     recovery: Rc<RefCell<crate::recovery::Recovery>>,
@@ -151,6 +157,7 @@ struct Inner {
     visible: bool,
     closed: bool,
     pending: String,
+    awaiting_ready: bool,
     muted: bool,
     status: String,
 }
@@ -248,7 +255,15 @@ fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
             let mut raw = PWSTR::null();
             if unsafe { args.TryGetWebMessageAsString(&mut raw) }.is_ok() {
                 let text = CoTaskMemPWSTR::from(raw).to_string();
-                if text == "mugi:drag:link" || text == "mugi:drag:end" {
+                if text == "mugi:extension-change" {
+                    let mut source = PWSTR::null();
+                    unsafe {
+                        args.Source(&mut source)?;
+                    }
+                    let _ = tx.try_send(Event::ExtensionChanged(
+                        CoTaskMemPWSTR::from(source).to_string(),
+                    ));
+                } else if text == "mugi:drag:link" || text == "mugi:drag:end" {
                     let _ = tx.try_send(Event::LinkDrag(text == "mugi:drag:link"));
                 } else if text.len() < 4096 && text.starts_with("{\"mugiMedia\":true,") {
                     if let Ok(media) = serde_json::from_str(&text) {
@@ -327,15 +342,23 @@ fn observe_tab(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
 impl WebViewHost {
     /// Create a WebView2 controller and load its first page from a persistent profile.
     pub fn new_at(parent: HWND, profile_dir: PathBuf, url: &str) -> Result<Self> {
-        Self::new_with_navigation(parent, profile_dir, url.into())
+        Self::new_with_navigation(parent, profile_dir, url.into(), false)
     }
 
-    fn new_with_navigation(parent: HWND, profile_dir: PathBuf, pending: String) -> Result<Self> {
+    pub fn new_private(parent: HWND, dir: &tempfile::TempDir, url: &str) -> Result<Self> {
+        Self::new_with_navigation(parent, dir.path().to_path_buf(), url.into(), true)
+    }
+    fn new_with_navigation(
+        parent: HWND,
+        profile_dir: PathBuf,
+        pending: String,
+        private: bool,
+    ) -> Result<Self> {
         ensure_sta()?;
         std::fs::create_dir_all(&profile_dir)
             .with_context(|| format!("create space profile {profile_dir:?}"))?;
         let profile_dir = std::path::absolute(profile_dir)?;
-        let host = Self::container(parent, pending)?;
+        let host = Self::container(parent, pending, private)?;
         let first = STARTING.with_borrow_mut(|profiles| {
             let waiting = profiles.entry(profile_dir.clone()).or_default();
             waiting.push(Rc::downgrade(&host.inner));
@@ -348,6 +371,7 @@ impl WebViewHost {
         let key = profile_dir.clone();
         let opts = CoreWebView2EnvironmentOptions::default();
         unsafe {
+            opts.set_are_browser_extensions_enabled(!private);
             opts.set_scroll_bar_style(COREWEBVIEW2_SCROLLBAR_STYLE_FLUENT_OVERLAY);
             opts.set_allow_single_sign_on_using_os_primary_account(false);
         }
@@ -392,13 +416,21 @@ impl WebViewHost {
         env: ICoreWebView2Environment,
         url: &str,
     ) -> Result<Self> {
+        Self::with_environment(parent, env, url, false)
+    }
+    pub fn with_environment(
+        parent: HWND,
+        env: ICoreWebView2Environment,
+        url: &str,
+        private: bool,
+    ) -> Result<Self> {
         ensure_sta()?;
-        let host = Self::container(parent, url.into())?;
+        let host = Self::container(parent, url.into(), private)?;
         Self::begin_controller(&host.inner, env)?;
         Ok(host)
     }
 
-    fn container(parent: HWND, pending: String) -> Result<Self> {
+    fn container(parent: HWND, pending: String, private: bool) -> Result<Self> {
         if !unsafe { IsWindow(Some(parent)).as_bool() } {
             bail!("invalid GPUI HWND");
         }
@@ -426,7 +458,8 @@ impl WebViewHost {
         );
         Ok(Self {
             inner: Rc::new(RefCell::new(Inner {
-                web_passwords: false,
+                private,
+                web_passwords: None,
                 web_passwords_failed: false,
                 colors: None,
                 recovery: Default::default(),
@@ -449,6 +482,7 @@ impl WebViewHost {
                 visible: true,
                 closed: false,
                 pending,
+                awaiting_ready: true,
                 muted: false,
                 status: "Creating WebView2 environment…".into(),
             })),
@@ -501,6 +535,16 @@ impl WebViewHost {
                 }
                 Ok(())
             }));
+        if inner.borrow().private {
+            let env = env.cast::<ICoreWebView2Environment10>()?;
+            unsafe {
+                let options = env.CreateCoreWebView2ControllerOptions()?;
+                options.SetProfileName(w!("MugiPrivate"))?;
+                options.SetIsInPrivateModeEnabled(true)?;
+                env.CreateCoreWebView2ControllerWithOptions(child, &options, &handler)?;
+            }
+            return Ok(());
+        }
         unsafe { env.CreateCoreWebView2Controller(child, &handler) }
             .context("create WebView2 controller on child HWND")?;
         Ok(())
@@ -512,6 +556,21 @@ impl WebViewHost {
     ) -> Result<()> {
         let webview = unsafe { controller.CoreWebView2()? };
         let id = inner.borrow().id;
+        let private = inner.borrow().private;
+        if private {
+            let mut enabled = BOOL::default();
+            unsafe {
+                webview
+                    .cast::<ICoreWebView2_13>()?
+                    .Profile()?
+                    .IsInPrivateModeEnabled(&mut enabled)?;
+            }
+            anyhow::ensure!(
+                enabled.as_bool(),
+                "WebView2 did not enable InPrivate browsing"
+            );
+            eprintln!("[mugi-web] InPrivate verified id={id}");
+        }
         {
             let mut s = inner.borrow_mut();
             s.controller = Some(controller.clone());
@@ -543,8 +602,9 @@ impl WebViewHost {
             }
         }
         Self::apply_web_passwords(inner, &webview);
-        let colors = inner.borrow().colors.unwrap_or_default();
-        colors.apply(&controller, &webview);
+        if let Some(colors) = inner.borrow().colors {
+            colors.apply(&controller, &webview);
+        }
         let recovery = inner.borrow().recovery.clone();
         let completed = recovery.clone();
         let weak = Rc::downgrade(inner);
@@ -612,8 +672,11 @@ impl WebViewHost {
 
         // Follow Ternlet's accelerator routing. Do not call into GPUI during a COM callback.
         if let Some(tx) = inner.borrow().events.clone() {
-            observe_tab(&webview, tx.clone());
-            observe_activity(&webview, tx.clone());
+            // Extension helpers don't own downloads, media, or website history.
+            if inner.borrow().web_passwords.is_some() {
+                observe_tab(&webview, tx.clone());
+                observe_activity(&webview, tx.clone());
+            }
             let starting = recovery.clone();
             let source = recovery.clone();
             let content = recovery.clone();
@@ -624,7 +687,45 @@ impl WebViewHost {
             let history = tx.clone();
             let focus = tx.clone();
             let new_window = tx.clone();
+            let dismiss = tx.clone();
+            let popup = inner.borrow().pending.starts_with("chrome-extension://")
+                && inner.borrow().pending.contains("/mugi-action.html#");
             unsafe {
+                if popup {
+                    let size = tx.clone();
+                    webview.add_WebMessageReceived(
+                        &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                            if let Some(args) = args {
+                                let mut raw = PWSTR::null();
+                                if args.TryGetWebMessageAsString(&mut raw).is_ok() {
+                                    let msg = CoTaskMemPWSTR::from(raw).to_string();
+                                    if msg == "mugi:extension-change" {
+                                        let mut source = PWSTR::null();
+                                        args.Source(&mut source)?;
+                                        let _ = size.try_send(Event::ExtensionChanged(
+                                            CoTaskMemPWSTR::from(source).to_string(),
+                                        ));
+                                    }
+                                    if let Some(h) = msg
+                                        .strip_prefix("mugi:popup-height:")
+                                        .and_then(|v| v.parse().ok())
+                                    {
+                                        let _ = size.try_send(Event::PopupHeight(h));
+                                    }
+                                }
+                            }
+                            Ok(())
+                        })),
+                        &mut token,
+                    )?;
+                    webview.add_WindowCloseRequested(
+                        &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                            let _ = dismiss.try_send(Event::Dismiss);
+                            Ok(())
+                        })),
+                        &mut token,
+                    )?;
+                }
                 webview.add_ContentLoading(
                     &ContentLoadingEventHandler::create(Box::new(move |_, _| {
                         content.borrow_mut().committed();
@@ -729,6 +830,27 @@ impl WebViewHost {
                             args.KeyEventKind(&mut kind)?;
                             args.VirtualKey(&mut key)?;
                             if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                                || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                            {
+                                let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
+                                let alt = GetKeyState(VK_MENU.0 as i32) < 0;
+                                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                                if popup && key == 27 {
+                                    args.SetHandled(true)?;
+                                    let _ = tx.try_send(Event::Dismiss);
+                                    return Ok(());
+                                }
+                                if let Some((i, cmd)) =
+                                    crate::extensions::shortcut(key, ctrl, alt, shift)
+                                {
+                                    if !private && crate::extensions::shortcut_enabled(i) {
+                                        args.SetHandled(true)?;
+                                        let _ = tx.try_send(Event::Extension(i, cmd));
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
                                 && key == 0x7a
                                 && GetKeyState(VK_CONTROL.0 as i32) >= 0
                                 && GetKeyState(VK_MENU.0 as i32) >= 0
@@ -743,13 +865,14 @@ impl WebViewHost {
                             {
                                 let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
                                 if shift {
-                                    if !matches!(key, 0x44 | 0x42 | 0x54 | 9) {
+                                    if !matches!(key, 0x44 | 0x42 | 0x54 | 0x4e | 9) {
                                         return Ok(());
                                     }
                                     key += 0x100;
                                 } else if !matches!(
                                     key,
                                     0xbc | 0x4a
+                                        | 0x4e
                                         | 0x53
                                         | 0x4c
                                         | 0x54
@@ -809,7 +932,12 @@ impl WebViewHost {
         if muted {
             host.set_muted(true)?;
         }
-        host.load(pending)?;
+        if let Some(tx) = host.event_sender() {
+            let _ = tx.try_send(Event::Ready);
+        } else {
+            inner.borrow_mut().awaiting_ready = false;
+            host.load(pending)?;
+        }
         Ok(())
     }
 
@@ -1098,17 +1226,17 @@ impl WebViewHost {
             "exit" => "document.fullscreenElement && document.exitFullscreen()",
             _ => bail!("unknown media control"),
         };
-        self.run_media_script(script)
+        self.execute_script(script)
     }
     pub fn media_level(&self, seek: bool, level: f32) -> Result<()> {
         let action = if seek { "seek" } else { "volume" };
         anyhow::ensure!(level.is_finite(), "invalid level");
-        self.run_media_script(&format!(
+        self.execute_script(&format!(
             "window.__mugiPlayback?.('{action}',{})",
             level.clamp(0., 1.)
         ))
     }
-    fn run_media_script(&self, script: &str) -> Result<()> {
+    pub fn execute_script(&self, script: &str) -> Result<()> {
         let view = self.webview().context("not ready")?;
         unsafe {
             view.ExecuteScript(
@@ -1122,7 +1250,9 @@ impl WebViewHost {
     // WebView2 owns both the save prompt and the matching/filling of sign-ins.
     // Never pass form values through the page message bridge or Mugi session.
     fn apply_web_passwords(inner: &RefCell<Inner>, view: &ICoreWebView2) {
-        let enabled = inner.borrow().web_passwords;
+        let Some(enabled) = inner.borrow().web_passwords else {
+            return;
+        };
         let configure = || -> windows::core::Result<bool> {
             let mut actual = BOOL::default();
             unsafe {
@@ -1149,7 +1279,7 @@ impl WebViewHost {
     }
 
     pub fn set_web_passwords(&self, enabled: bool) {
-        self.inner.borrow_mut().web_passwords = enabled;
+        self.inner.borrow_mut().web_passwords = Some(enabled);
         if let Some(view) = self.webview() {
             Self::apply_web_passwords(&self.inner, &view);
         }
@@ -1355,9 +1485,16 @@ impl WebViewHost {
 
     pub fn find_text(&self, query: &str) -> Result<()> {
         let encoded = serde_json::to_string(query)?;
-        self.run_media_script(&format!("window.find({encoded})"))
+        self.execute_script(&format!("window.find({encoded})"))
     }
 
+    pub fn start_pending(&self) {
+        self.inner.borrow_mut().awaiting_ready = false;
+        let pending = self.inner.borrow().pending.clone();
+        if let Err(e) = self.load(pending) {
+            Self::record_error(&self.inner, e);
+        }
+    }
     fn load(&self, target: String) -> Result<()> {
         let webview = {
             let mut s = self.inner.borrow_mut();
@@ -1365,6 +1502,9 @@ impl WebViewHost {
                 bail!("WebView closed");
             }
             s.pending = target.clone();
+            if s.awaiting_ready {
+                return Ok(());
+            }
             if s.webview.is_some() {
                 s.status = "Loading…".into();
             }
@@ -1386,6 +1526,13 @@ impl WebViewHost {
     }
     pub fn controller(&self) -> Option<ICoreWebView2Controller> {
         self.inner.borrow().controller.clone()
+    }
+    pub fn browser_pid(&self) -> Option<usize> {
+        let mut pid = 0;
+        unsafe {
+            self.webview()?.BrowserProcessId(&mut pid).ok()?;
+        }
+        Some(pid as usize)
     }
     pub fn webview(&self) -> Option<ICoreWebView2> {
         self.inner.borrow().webview.clone()

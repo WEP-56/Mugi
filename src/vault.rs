@@ -119,45 +119,49 @@ impl Vault {
         self.dpapi(account, &sealed, false)
     }
     fn dpapi(&self, account: &Account, data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
-        fn blob(data: &[u8]) -> Result<CRYPT_INTEGER_BLOB> {
-            Ok(CRYPT_INTEGER_BLOB {
-                cbData: data.len().try_into()?,
-                pbData: data.as_ptr().cast_mut(),
-            })
-        }
         // Bind the ciphertext to this exact account even if two databases are mixed up.
         let context = serde_json::to_vec(&("Mugi/1", &self.space, &account.origin, &account.user))?;
-        let (input, entropy) = (blob(data)?, blob(&context)?);
-        let mut out = CRYPT_INTEGER_BLOB::default();
-        unsafe {
-            if seal {
-                CryptProtectData(
-                    &input,
-                    w!("Mugi"),
-                    Some(&entropy),
-                    None,
-                    None,
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut out,
-                )?;
-            } else {
-                CryptUnprotectData(
-                    &input,
-                    None,
-                    Some(&entropy),
-                    None,
-                    None,
-                    CRYPTPROTECT_UI_FORBIDDEN,
-                    &mut out,
-                )?;
-            }
-            ensure!(!out.pbData.is_null());
-            let raw = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
-            let result = Zeroizing::new(raw.to_vec());
-            raw.zeroize();
-            let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
-            Ok(result)
+        dpapi(&context, data, seal)
+    }
+}
+
+pub(crate) fn dpapi(context: &[u8], data: &[u8], seal: bool) -> Result<Zeroizing<Vec<u8>>> {
+    fn blob(data: &[u8]) -> Result<CRYPT_INTEGER_BLOB> {
+        Ok(CRYPT_INTEGER_BLOB {
+            cbData: data.len().try_into()?,
+            pbData: data.as_ptr().cast_mut(),
+        })
+    }
+    let (input, entropy) = (blob(data)?, blob(context)?);
+    let mut out = CRYPT_INTEGER_BLOB::default();
+    unsafe {
+        if seal {
+            CryptProtectData(
+                &input,
+                w!("Mugi"),
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )?;
+        } else {
+            CryptUnprotectData(
+                &input,
+                None,
+                Some(&entropy),
+                None,
+                None,
+                CRYPTPROTECT_UI_FORBIDDEN,
+                &mut out,
+            )?;
         }
+        ensure!(!out.pbData.is_null());
+        let raw = std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize);
+        let result = Zeroizing::new(raw.to_vec());
+        raw.zeroize();
+        let _ = LocalFree(Some(HLOCAL(out.pbData.cast())));
+        Ok(result)
     }
 }
 

@@ -144,7 +144,7 @@ impl MugiApp {
         let right = m.edge;
         let bottom = m.edge;
 
-        let space = self.workspace.current_space().clone();
+        let space = self.workspace.layout().clone();
         if self.activity.fullscreen.active() {
             if let Some(tab) = self.workspace.active_tab().cloned() {
                 if self.live.contains_key(&tab.id) || tab.url().starts_with("http") {
@@ -239,7 +239,7 @@ impl MugiApp {
                 .on_mouse_down(
                     MouseButton::Right,
                     cx.listener(|this, _, _, cx| {
-                        if let Some((a, b)) = &mut this.workspace.current_space_mut().split {
+                        if let Some((a, b)) = &mut this.workspace.layout_mut().split {
                             std::mem::swap(a, b);
                             cx.notify();
                         }
@@ -323,7 +323,11 @@ impl MugiApp {
 
         let content = match tab {
             None => self.render_blank_page(theme, cx),
-            Some(t) if t.url().starts_with("http://") || t.url().starts_with("https://") => {
+            Some(t)
+                if self.extension_url(t.url())
+                    || t.url().starts_with("http://")
+                    || t.url().starts_with("https://") =>
+            {
                 self.web_surface(&t.id, t.url(), radius, window, cx)
             }
             Some(t) => {
@@ -396,7 +400,19 @@ impl MugiApp {
                     )
                 },
             )
-            .child(mugi_mark(48.0, ink))
+            .when(!self.workspace.is_private(), |d| d.child(mugi_mark(48.0, ink)))
+            .when(self.workspace.is_private(), |d| {
+                let accent = rgb(if theme.is_dark() { 0xc1b3ff } else { 0x5d42a0 }).into();
+                d.child(
+                    div().size(px(74.)).rounded_full().bg(frame)
+                        .flex().items_center().justify_center()
+                        .child(ui_icon("icons/ui/private.svg", 38., accent)),
+                )
+                .child(
+                    div().text_size(px(23.)).font_weight(FontWeight::SEMIBOLD)
+                        .child("无痕浏览"),
+                )
+            })
             .child(
                 div()
                     .id("blank-search-btn")
@@ -417,6 +433,13 @@ impl MugiApp {
                         this.open_command(CommandMode::New, None, window, cx);
                     })),
             )
+            .when(self.workspace.is_private(), |d| {
+                d.child(
+                    div().max_w(relative(0.85)).text_center().text_size(px(13.))
+                        .text_color(muted).line_height(px(23.))
+                        .child("关闭所有无痕窗口后，登录状态和网站数据会清除。\n浏览记录不会保存，下载的文件会保留。"),
+                )
+            })
             .into_any_element()
     }
 

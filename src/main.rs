@@ -9,6 +9,7 @@ mod closing;
 mod components;
 mod corners;
 mod drag;
+mod extensions;
 mod favicons;
 mod gumi_view;
 mod migration;
@@ -28,6 +29,7 @@ mod toolbar;
 mod vault;
 mod vault_windows;
 mod webview;
+mod windows_ui;
 mod workspace;
 
 use std::collections::HashMap;
@@ -62,6 +64,14 @@ use workspace::{Placement, SpaceIcon, ToolbarMode, Workspace};
 actions!(
     mugi,
     [
+        NewWindow,
+        NewPrivateWindow,
+        TranslationPopup,
+        AdBlockPopup,
+        UserscriptPopup,
+        TranslatePage,
+        TranslateWholePage,
+        TranslateInput,
         OpenSettings,
         Dismiss,
         ToggleSidebar,
@@ -117,6 +127,8 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("下载管理", "Ctrl J"),
     ("浏览器全屏", "F11"),
     ("新建标签页", "Ctrl T"),
+    ("新建窗口", "Ctrl N"),
+    ("新建无痕窗口", "Ctrl Shift N"),
     ("编辑网址", "Alt D"),
     ("显示或隐藏侧边栏", "Ctrl S"),
     ("切换工具栏位置", "Ctrl Shift B"),
@@ -187,6 +199,7 @@ pub enum Panel {
     Archive,
     Activity(bool),
     Settings,
+    Extension,
     Find,
     SpaceEditor {
         id: Option<String>,
@@ -255,6 +268,7 @@ pub struct MugiApp {
     password_clipboard: Option<u32>,
     gumi: gumi_view::Resident,
     setup: setup::Setup,
+    extensions: extensions::Manager,
     activity: activity::Activity,
     inactive_views: HashMap<String, SpaceView>,
     drag: drag::DragState,
@@ -265,7 +279,8 @@ pub struct MugiApp {
     generation: u64,
     closing: bool,
     displayed_space: String,
-    writer: Option<session::Worker>,
+    window_id: gpui::WindowId,
+    private: Option<std::rc::Rc<tempfile::TempDir>>,
     save_failed: bool,
     pending_save: Option<gpui::Task<()>>,
     pub(crate) focus_handle: FocusHandle,
@@ -358,16 +373,11 @@ fn install_window_icon(window: &Window) {
 }
 
 impl MugiApp {
-    fn save_session(&mut self) {
-        if let Some(writer) = &self.writer {
-            writer.save(self.workspace.clone());
-        }
-    }
-
     fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
-        launches: async_channel::Receiver<String>,
+        private: Option<std::rc::Rc<tempfile::TempDir>>,
+        first: bool,
     ) -> Self {
         install_window_icon(window);
         if let Ok(parent) = hwnd(window) {
@@ -378,54 +388,22 @@ impl MugiApp {
             );
         }
 
-        let root_id = Window::window_handle(window).window_id();
-        cx.on_window_closed(move |app, id| {
-            if id == root_id {
-                app.quit();
-            }
-        })
-        .detach();
-
-        let (store, mut workspace) = match storage::root().and_then(storage::Store::open) {
-            Ok((db, w)) => (Some(db), w),
-            Err(error) => {
-                tracing::error!(%error,"cannot open session");
-                (None, Workspace::initial())
-            }
-        };
-        if workspace.preferences.start_empty {
-            let space = workspace.current_space_mut();
-            space.active.clear();
-            space.split = None;
-        }
+        let window_id = Window::window_handle(window).window_id();
+        let (store, workspace, extensions) =
+            Self::init_session(window_id, private.is_some(), first, cx);
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
                 this.gumi.borrow_mut().release();
                 this.lock_passwords(cx);
             }
-            if w.is_window_active() {
+            if w.is_window_active() && this.private.is_none() {
+                this.activated(cx);
                 let current = system_browser::current();
                 if this.default_visible() && current == "Mugi" && this.setup.default != "Mugi" {
                     this.setup.celebrate();
                 }
                 this.setup.default = current;
                 cx.notify();
-            }
-        })
-        .detach();
-        cx.spawn_in(window, async move |weak, cx| {
-            while let Ok(url) = launches.recv().await {
-                if weak
-                    .update_in(cx, |this, w, cx| {
-                        w.activate_window();
-                        if !url.is_empty() {
-                            this.go(&url, CommandMode::New, None, None, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
             }
         })
         .detach();
@@ -455,43 +433,13 @@ impl MugiApp {
             })
             .detach();
         }
-        let (status, rx) = async_channel::unbounded();
-        let writer = store.and_then(|mut db| {
-            session::Worker::start(move |w| db.save(w), status)
-                .map_err(|error| tracing::error!(%error,"start session writer"))
-                .ok()
-        });
-        cx.spawn(async move |weak, cx| {
-            while let Ok(failed) = rx.recv().await {
-                if weak
-                    .update(cx, |app, cx| {
-                        app.save_failed = failed;
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.observe_self(|this, cx| {
-            this.pending_save = Some(cx.spawn(async move |weak, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(350))
-                    .await;
-                let _ = weak.update(cx, |app, _| app.save_session());
-            }));
-        })
-        .detach();
-        cx.on_release(|app, _| {
-            app.clear_password_clipboard();
-            app.save_session();
-            if let Some(writer) = app.writer.take() {
-                writer.finish();
-            }
-        })
-        .detach();
+        if let Some(db) = store {
+            Self::install_writer(db, cx);
+        }
+        if private.is_none() {
+            cx.observe_self(Self::observe_session).detach();
+        }
+        cx.on_release(Self::release_session).detach();
         let theme = Theme::for_mode(workspace.theme);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
@@ -775,10 +723,12 @@ impl MugiApp {
         Self {
             gumi: Default::default(),
             setup: setup::Setup::default(),
+            extensions,
             password_clipboard: None,
             focus_handle,
             workspace,
-            writer,
+            private,
+            window_id,
             save_failed: false,
             pending_save: None,
             drag: Self::init_drop(window, cx),
@@ -917,7 +867,7 @@ impl MugiApp {
                 }
                 // Undo belongs to this space. Background navigation must survive it.
                 let current = snapshot.current.clone();
-                *self.workspace.current_space_mut() = snapshot.current_space().clone();
+                *self.workspace.layout_mut() = snapshot.layout().clone();
                 let mut restored = (*snapshot).clone();
                 restored.downloads = std::mem::take(&mut self.workspace.downloads);
                 restored.icons = std::mem::take(&mut self.workspace.icons);
@@ -933,6 +883,7 @@ impl MugiApp {
 
     pub(crate) fn close_panel(&mut self, cx: &mut Context<Self>) {
         self.leave_passwords();
+        self.dismiss_popup();
         self.panel = None;
         self.bm_folder_picker_open = false;
         self.bm_error = None;
@@ -1009,6 +960,9 @@ impl MugiApp {
     }
 
     pub(crate) fn open_archive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_private() {
+            return;
+        }
         self.panel = Some(Panel::Archive);
         self.archive_search_input.update(cx, |input, cx| {
             input.clear(window, cx);
@@ -1030,6 +984,9 @@ impl MugiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.is_private() {
+            return;
+        }
         let existing = id.and_then(|sid| self.workspace.space_by_id(sid)).cloned();
         let name = existing
             .as_ref()
@@ -1074,6 +1031,9 @@ impl MugiApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.workspace.is_private() {
+            return;
+        }
         let existing = item_id.and_then(|id| self.workspace.find_bookmark_link(id));
         let existing_parent = item_id
             .and_then(|id| self.workspace.find_bookmark_parent(id))
@@ -1137,6 +1097,9 @@ impl MugiApp {
     }
 
     pub(crate) fn bookmark_current_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_private() {
+            return;
+        }
         let Some(active) = self.workspace.active_tab().cloned() else {
             return;
         };
@@ -1354,8 +1317,8 @@ impl MugiApp {
     }
 
     pub(crate) fn toggle_split_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.workspace.current_space().split.is_some() {
-            self.workspace.current_space_mut().split = None;
+        if self.workspace.layout().split.is_some() {
+            self.workspace.layout_mut().split = None;
             cx.notify();
         } else if self.workspace.active_tab().is_some() {
             self.open_command(CommandMode::Split, None, window, cx);
@@ -1367,6 +1330,9 @@ impl MugiApp {
     }
 
     pub(crate) fn restore_tab(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        if self.workspace.is_private() {
+            return;
+        }
         self.workspace.restore_tab(id);
         self.panel = None;
         self.peek = false;
@@ -1374,7 +1340,7 @@ impl MugiApp {
     }
 
     pub(crate) fn clear_today(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.workspace.current_space().today.clone();
+        let ids = self.workspace.layout().today.clone();
         if ids.is_empty() {
             return;
         }
@@ -1475,8 +1441,8 @@ impl MugiApp {
         } else if self.peek {
             self.peek = false;
             cx.notify();
-        } else if self.workspace.current_space().split.is_some() {
-            self.workspace.current_space_mut().split = None;
+        } else if self.workspace.layout().split.is_some() {
+            self.workspace.layout_mut().split = None;
             cx.notify();
         }
     }
@@ -1658,7 +1624,7 @@ impl MugiApp {
             }
             let cur = ids
                 .iter()
-                .position(|id| id == &self.workspace.current_space().active)
+                .position(|id| id == &self.workspace.layout().active)
                 .unwrap_or(0);
             let next = ((cur as isize + delta).rem_euclid(ids.len() as isize)) as usize;
             self.select_tab(&ids[next], false, cx);
@@ -1712,6 +1678,10 @@ impl Focusable for MugiApp {
 impl Render for MugiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_viewport = window.viewport_size();
+        self.check_popup();
+        if !self.workspace.is_private() {
+            self.extensions.update_keys();
+        }
         self.check_password_scope();
         if !self.workspace.preferences.gumi && !self.gumi_preview() {
             self.gumi.borrow_mut().clear(window);
@@ -1822,6 +1792,20 @@ impl Render for MugiApp {
             .on_drop(cx.listener(Self::drop_internal))
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.settings(w, cx)))
+            .on_action(cx.listener(|a, _: &NewWindow, _, cx| a.new_window(false, cx)))
+            .on_action(cx.listener(|a, _: &NewPrivateWindow, _, cx| a.new_window(true, cx)))
+            .on_action(cx.listener(|a, _: &TranslationPopup, w, cx| a.open_extension(0, "", w, cx)))
+            .on_action(cx.listener(|a, _: &AdBlockPopup, w, cx| a.open_extension(1, "", w, cx)))
+            .on_action(cx.listener(|a, _: &UserscriptPopup, w, cx| a.open_extension(2, "", w, cx)))
+            .on_action(cx.listener(|a, _: &TranslatePage, w, cx| {
+                a.open_extension(0, "toggleTranslatePage", w, cx)
+            }))
+            .on_action(cx.listener(|a, _: &TranslateWholePage, w, cx| {
+                a.open_extension(0, "toggleTranslateTheWholePage", w, cx)
+            }))
+            .on_action(cx.listener(|a, _: &TranslateInput, w, cx| {
+                a.open_extension(0, "translateInputBox", w, cx)
+            }))
             .on_action(cx.listener(Self::on_dismiss))
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_toolbar))
@@ -1921,7 +1905,7 @@ impl Render for MugiApp {
             .when(!full, |d| d.child(sidebar_el))
             .children(self.landing_line())
             .children(overlays)
-            .when(self.writer.is_none() || self.save_failed, |d| {
+            .when(self.writer_missing(cx) || self.save_failed, |d| {
                 d.child(
                     div()
                         .absolute()
@@ -1957,7 +1941,20 @@ fn main() {
         .with_assets(assets::MugiAssets)
         .run(move |app: &mut App| {
             TextInput::bind(app);
+            // Windows reports Shift+number as the symbol for the current layout
+            // when the shell, rather than a WebView, has keyboard focus.
+            let popup_key = |keys: &str, action: Box<dyn gpui::Action>| {
+                KeyBinding::load(keys, action, None, false, None, app).unwrap()
+            };
             app.bind_keys([
+                popup_key("ctrl-shift-1", Box::new(TranslationPopup)),
+                popup_key("ctrl-shift-2", Box::new(AdBlockPopup)),
+                popup_key("ctrl-shift-3", Box::new(UserscriptPopup)),
+                KeyBinding::new("alt-a", TranslatePage, None),
+                KeyBinding::new("alt-w", TranslateWholePage, None),
+                KeyBinding::new("alt-i", TranslateInput, None),
+                KeyBinding::new("ctrl-n", NewWindow, None),
+                KeyBinding::new("ctrl-shift-n", NewPrivateWindow, None),
                 KeyBinding::new("ctrl-,", OpenSettings, None),
                 KeyBinding::new("escape", Dismiss, None),
                 KeyBinding::new("ctrl-s", ToggleSidebar, None),
@@ -2011,29 +2008,6 @@ fn main() {
                 KeyBinding::new("ctrl-9", Tab9, None),
             ]);
 
-            let bounds = Bounds::centered(
-                None,
-                if storage::needs_setup() {
-                    size(px(820.), px(540.))
-                } else {
-                    size(px(1260.0), px(800.0))
-                },
-                app,
-            );
-            app.open_window(
-                WindowOptions {
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("Mugi".into()),
-                        appears_transparent: true,
-                        ..Default::default()
-                    }),
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(560.0), px(480.0))),
-                    ..Default::default()
-                },
-                move |window, cx| cx.new(|cx| MugiApp::new(window, cx, launches.clone())),
-            )
-            .detach_and_log_err(app);
-            app.activate(true);
+            windows_ui::start(app, launches);
         });
 }

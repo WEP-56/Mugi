@@ -38,6 +38,8 @@ const ASSET_PATHS: &[&str] = &[
     "icons/ui/audio.svg",
     "icons/ui/video.svg",
     "icons/ui/file.svg",
+    "icons/ui/private.svg",
+    "icons/ui/window.svg",
     "icons/ui/archive.svg",
     "icons/ui/arrow-left.svg",
     "icons/ui/arrow-right.svg",
@@ -145,6 +147,8 @@ impl AssetSource for MugiAssets {
             "icons/ui/audio.svg" => Some(include_bytes!("../assets/icons/ui/audio.svg")),
             "icons/ui/video.svg" => Some(include_bytes!("../assets/icons/ui/video.svg")),
             "icons/ui/file.svg" => Some(include_bytes!("../assets/icons/ui/file.svg")),
+            "icons/ui/private.svg" => Some(include_bytes!("../assets/icons/ui/private.svg")),
+            "icons/ui/window.svg" => Some(include_bytes!("../assets/icons/ui/window.svg")),
             "icons/ui/archive.svg" => Some(include_bytes!("../assets/icons/ui/archive.svg")),
             "icons/ui/arrow-left.svg" => Some(include_bytes!("../assets/icons/ui/arrow-left.svg")),
             "icons/ui/arrow-right.svg" => {

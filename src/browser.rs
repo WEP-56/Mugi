@@ -129,7 +129,7 @@ impl MugiApp {
 
     pub fn active_host(&self) -> Option<&WebViewHost> {
         self.live
-            .get(&self.workspace.current_space().active)
+            .get(&self.workspace.layout().active)
             .map(|p| &p.host)
     }
     // Ternlet chrome/close.rs: process the batch in reverse, wait for each
@@ -260,7 +260,7 @@ impl MugiApp {
         });
         let in_setup = self.in_setup();
         let gumi_new = self.gumi_new();
-        let space = self.workspace.current_space();
+        let space = self.workspace.layout();
         self.live.retain(|id, p| {
             if !self
                 .workspace
@@ -268,14 +268,24 @@ impl MugiApp {
                 .get(&p.space)
                 .and_then(|data| data.tabs.get(id))
                 .is_some_and(|t| !t.sleeping)
-                || !self.workspace.spaces.iter().any(|s| s.id == p.space)
+            {
+                let _ = p.host.close();
+                return false;
+            }
+            if let Some(tab) = self
+                .workspace
+                .data
+                .get(&p.space)
+                .and_then(|d| d.tabs.get(id))
+                && let Some(product) = crate::extensions::options_product(tab.url())
+                && !self.extensions.enabled(product)
             {
                 let _ = p.host.close();
                 return false;
             }
             let visible = !in_setup
                 && !gumi_new
-                && p.space == space.id
+                && p.space == self.workspace.current
                 && (&space.active == id
                     || !self.activity.fullscreen.active()
                         && space
@@ -304,12 +314,14 @@ impl MugiApp {
             .filter(|p| p.space == space && !p.failed)
             .find_map(|p| p.host.environment());
         let host = if let Some(env) = env {
-            WebViewHost::new_with_environment(parent, env, url)?
+            WebViewHost::with_environment(parent, env, url, self.workspace.is_private())?
+        } else if let Some(dir) = &self.private {
+            WebViewHost::new_private(parent, dir, url)?
         } else {
             let root = crate::storage::root()?;
             WebViewHost::new_at(
                 parent,
-                root.join("spaces").join(&space).join("webview"),
+                crate::storage::space_dir(&root, &space)?.join("webview"),
                 url,
             )?
         };
@@ -376,7 +388,7 @@ impl MugiApp {
                                     .is_some_and(|url| url.is_empty() || url == "about:blank");
                                 let owner = if active
                                     && blank
-                                    && this.workspace.current_space().today.contains(&id)
+                                    && this.workspace.layout().today.contains(&id)
                                 {
                                     let _ = page.host.set_visible(false);
                                     this.workspace.discard_attachment_tab(&id);
@@ -398,6 +410,16 @@ impl MugiApp {
                                     None
                                 };
                                 this.track_download(space, op, path, owner, cx);
+                            }
+                            Event::Ready if this.private.is_some() => page.host.start_pending(),
+                            Event::Ready => {
+                                let host = page.host.clone();
+                                let space = page.space.clone();
+                                this.sync_extensions(space, host, cx);
+                            }
+                            Event::Extension(i, command) if active => {
+                                this.activate_pane(&id, cx);
+                                this.open_extension(i, command, window, cx);
                             }
                             Event::Media(media) => {
                                 page.media = media.present.then_some(media);
@@ -424,9 +446,26 @@ impl MugiApp {
                                     eprintln!("[mugi-web] favicon ready");
                                 }
                             }
-                            Event::Loading(loading) => page.loading = loading,
+                            Event::Loading(loading) => {
+                                page.loading = loading;
+                                if loading {
+                                    this.dismiss_for_page(&id, cx);
+                                }
+                            }
                             Event::History(history) => page.history = history,
-                            Event::Visited(url, title) => {
+                            Event::ExtensionChanged(source) => {
+                                if let Some(p) = crate::extensions::options_product(&source) {
+                                    let space = page.space.clone();
+                                    this.extension_changed(p, space, cx);
+                                }
+                            }
+                            Event::Visited(url, title) if this.private.is_none() => {
+                                this.extensions.run_scripts(&page.host, &url);
+                                if crate::extensions::options_product(&url).is_some() {
+                                    let _ = page
+                                        .host
+                                        .execute_script(include_str!("extensions/watch.js"));
+                                }
                                 if let Some(space) = this.workspace.data.get_mut(&page.space) {
                                     space.record_visit(url, title);
                                 }
@@ -436,17 +475,21 @@ impl MugiApp {
                                     if let Some(data) = this.workspace.data.get(&page.space) {
                                         page.host.set_colors(this.workspace.web_colors(data, &url));
                                     }
-                                    if url.starts_with("http://") || url.starts_with("https://") {
+                                    if url.starts_with("http://")
+                                        || url.starts_with("https://")
+                                        || crate::extensions::options_product(&url).is_some()
+                                    {
                                         if let Some(tab) = this
                                             .workspace
                                             .data
                                             .get_mut(&page.space)
                                             .and_then(|d| d.tabs.get_mut(&id))
                                         {
-                                            tab.history = vec![url];
+                                            tab.history = vec![url.clone()];
                                             tab.index = 0;
                                             tab.page_title = title;
                                         }
+                                        this.dismiss_if_navigated(&id, &url, cx);
                                     }
                                 }
                             }
@@ -466,6 +509,7 @@ impl MugiApp {
                                 this.peek = false;
                             }
                             Event::Key(key) if active => match key {
+                                0x4e | 0x14e => this.new_window(key == 0x14e, cx),
                                 0xbc => this.settings(window, cx),
                                 0x4a => this.open_activity(false, window, cx),
                                 0x7a => this.f11(window, cx),

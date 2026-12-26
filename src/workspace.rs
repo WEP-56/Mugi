@@ -30,7 +30,7 @@ pub fn relative_time(time_ms: u64) -> String {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Tab {
     #[serde(default)]
     pub muted: bool,
@@ -73,14 +73,14 @@ pub struct Folder {
     pub items: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BookmarkItem {
     pub id: String,
     pub title: String,
     pub url: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BookmarkFolder {
     pub id: String,
     pub name: String,
@@ -88,7 +88,7 @@ pub struct BookmarkFolder {
     pub children: Vec<BookmarkNode>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum BookmarkNode {
     Link(BookmarkItem),
     Folder(BookmarkFolder),
@@ -167,13 +167,19 @@ pub struct Space {
     pub id: String,
     pub name: String,
     pub icon: SpaceIcon,
+    #[serde(flatten)]
+    pub layout: TabLayout,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TabLayout {
     pub pinned: Vec<String>,
     pub today: Vec<String>,
     pub active: String,
     pub split: Option<(String, String)>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ArchiveEntry {
     pub tab: Tab,
     pub time_ms: u64,
@@ -192,6 +198,8 @@ pub struct Workspace {
     #[serde(default)]
     pub preferences: Preferences,
     pub spaces: Vec<Space>,
+    #[serde(skip)]
+    pub(crate) private_tabs: Option<TabLayout>,
     pub current: String,
     pub data: HashMap<String, SpaceData>,
     pub toolbar_mode: ToolbarMode,
@@ -199,7 +207,7 @@ pub struct Workspace {
     pub next_seq: u64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Preferences {
     #[serde(default)]
     pub gumi: bool,
@@ -231,7 +239,7 @@ impl Engine {
         url.into()
     }
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Visit {
     pub title: String,
     pub url: String,
@@ -243,8 +251,6 @@ pub struct SpaceData {
     pub disable_web_passwords: bool,
     #[serde(default)]
     pub dark_exceptions: std::collections::BTreeSet<String>,
-    #[serde(default)]
-    pub extensions: Vec<ExtensionState>,
     #[serde(default)]
     pub downloads: Vec<crate::activity::Download>,
     #[serde(skip)]
@@ -267,6 +273,8 @@ pub struct ExtensionState {
     pub name: String,
     pub version: String,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approved_scripts: Vec<String>,
 }
 
 impl SpaceData {
@@ -324,7 +332,15 @@ impl Workspace {
     }
 
     pub fn uid(&mut self, prefix: &str) -> String {
-        self.next_seq += 1;
+        if self.is_private() {
+            self.next_seq += 1;
+            return format!("private-{prefix}-{}", self.next_seq);
+        }
+        // Two window events can allocate IDs before the next GPUI notification.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        use std::sync::atomic::Ordering::Relaxed;
+        NEXT.fetch_max(self.next_seq, Relaxed);
+        self.next_seq = NEXT.fetch_add(1, Relaxed) + 1;
         format!("{prefix}-{}", self.next_seq)
     }
 
@@ -338,12 +354,152 @@ impl Workspace {
         Self {
             preferences: Preferences::default(),
             spaces: Vec::new(),
+            private_tabs: None,
             current: String::new(),
             data: HashMap::new(),
             toolbar_mode: ToolbarMode::Top,
             theme: ThemeMode::Dark,
             next_seq: 0,
         }
+    }
+
+    pub fn new_window(&self) -> Self {
+        let mut w = Self::empty();
+        w.current = self.current.clone();
+        w.sync_shared(self);
+        w
+    }
+
+    // Propagate shared Space content without replacing another window's live
+    // tabs, split, selected Space or scroll positions. Notify only on changes.
+    pub fn sync_shared(&mut self, source: &Self) -> bool {
+        if self.is_private() || source.is_private() {
+            return false;
+        }
+        let mut changed = false;
+        fn sync<T: Clone + PartialEq>(to: &mut T, from: &T) -> bool {
+            if to == from {
+                return false;
+            }
+            to.clone_from(from);
+            true
+        }
+        self.next_seq = self.next_seq.max(source.next_seq);
+        changed |= sync(&mut self.theme, &source.theme);
+        changed |= sync(&mut self.toolbar_mode, &source.toolbar_mode);
+        changed |= sync(&mut self.preferences, &source.preferences);
+        if !self
+            .spaces
+            .iter()
+            .map(|s| &s.id)
+            .eq(source.spaces.iter().map(|s| &s.id))
+        {
+            self.spaces = source
+                .spaces
+                .iter()
+                .map(|s| Space {
+                    layout: self
+                        .space_by_id(&s.id)
+                        .map(|s| s.layout.clone())
+                        .unwrap_or_default(),
+                    id: s.id.clone(),
+                    name: s.name.clone(),
+                    icon: s.icon,
+                    color: s.color,
+                })
+                .collect();
+            self.data.retain(|id, _| source.data.contains_key(id));
+            if !source.data.contains_key(&self.current) {
+                self.current = source.current.clone();
+            }
+            changed = true;
+        }
+        for (space, other) in self.spaces.iter_mut().zip(&source.spaces) {
+            changed |= sync(&mut space.name, &other.name);
+            changed |= sync(&mut space.icon, &other.icon);
+            changed |= sync(&mut space.color, &other.color);
+            let to = self.data.entry(space.id.clone()).or_default();
+            let from = &source.data[&space.id];
+            changed |= sync(&mut to.favorites_initialized, &from.favorites_initialized);
+            changed |= sync(&mut to.favorites, &from.favorites);
+            changed |= sync(&mut to.bookmarks, &from.bookmarks);
+            changed |= sync(&mut to.bookmarks_expanded, &from.bookmarks_expanded);
+            changed |= sync(&mut to.icons, &from.icons);
+            changed |= sync(&mut to.visits, &from.visits);
+            changed |= sync(&mut to.archive, &from.archive);
+            changed |= sync(&mut to.downloads, &from.downloads);
+            changed |= sync(&mut to.disable_web_passwords, &from.disable_web_passwords);
+            changed |= sync(&mut to.dark_exceptions, &from.dark_exceptions);
+        }
+        changed
+    }
+
+    // Persist open tabs together for crash recovery. On deliberate window
+    // close, retain pins and make the closed tabs available in the archive.
+    pub fn include_tabs(&mut self, other: &Self, closing: bool) {
+        if self.is_private() || other.is_private() {
+            return;
+        }
+        self.next_seq = self.next_seq.max(other.next_seq);
+        for space in &mut self.spaces {
+            let Some(src) = other.space_by_id(&space.id) else {
+                continue;
+            };
+            let from = &other.data[&space.id];
+            let to = self.data.get_mut(&space.id).unwrap();
+            space.layout.pinned.extend_from_slice(&src.layout.pinned);
+            to.folders.extend(from.folders.clone());
+            to.tabs.extend(from.tabs.clone());
+            if closing {
+                for id in src.layout.today.iter().rev() {
+                    if let Some(tab) = to.tabs.remove(id) {
+                        to.archive.insert(
+                            0,
+                            ArchiveEntry {
+                                tab,
+                                time_ms: now_ms(),
+                                space_id: space.id.clone(),
+                            },
+                        );
+                    }
+                }
+                to.archive.truncate(150);
+            } else {
+                space.layout.today.extend_from_slice(&src.layout.today);
+            }
+        }
+    }
+
+    pub fn private() -> Self {
+        let mut w = Self::empty();
+        w.private_tabs = Some(TabLayout::default());
+        w.data.insert(
+            String::new(),
+            SpaceData {
+                disable_web_passwords: true,
+                ..Default::default()
+            },
+        );
+        w
+    }
+    pub fn is_private(&self) -> bool {
+        self.private_tabs.is_some()
+    }
+    pub fn layout(&self) -> &TabLayout {
+        self.private_tabs
+            .as_ref()
+            .unwrap_or_else(|| &self.current_space().layout)
+    }
+    pub fn layout_mut(&mut self) -> &mut TabLayout {
+        if let Some(layout) = &mut self.private_tabs {
+            return layout;
+        }
+        &mut self
+            .spaces
+            .iter_mut()
+            .find(|s| s.id == self.current)
+            .expect("active space")
+            .layout
     }
 
     pub fn current_space(&self) -> &Space {
@@ -367,7 +523,7 @@ impl Workspace {
     }
 
     pub fn active_tab(&self) -> Option<&Tab> {
-        let active_id = &self.current_space().active;
+        let active_id = &self.layout().active;
         self.tabs.get(active_id)
     }
 
@@ -384,10 +540,7 @@ impl Workspace {
             id: id.clone(),
             name,
             icon,
-            pinned: Vec::new(),
-            today: Vec::new(),
-            active: String::new(),
-            split: None,
+            layout: TabLayout::default(),
         });
         self.current = id.clone();
         id
@@ -412,7 +565,7 @@ impl Workspace {
         }
     }
 
-    pub fn tab_ids_for_space(&self, space: &Space) -> Vec<String> {
+    pub fn tab_ids_for_space(&self, space: &TabLayout) -> Vec<String> {
         let mut out = Vec::new();
         for id in &space.pinned {
             if let Some(folder) = self.folders.get(id) {
@@ -426,10 +579,10 @@ impl Workspace {
     }
 
     pub fn current_tab_ids(&self) -> Vec<String> {
-        self.tab_ids_for_space(self.current_space())
+        self.tab_ids_for_space(self.layout())
     }
 
-    pub fn locate_in_space(&self, id: &str, space: &Space) -> Option<String> {
+    pub fn locate_in_space(&self, id: &str, space: &TabLayout) -> Option<String> {
         if space.today.iter().any(|t| t == id) {
             return Some("today".to_string());
         }
@@ -447,7 +600,7 @@ impl Workspace {
     }
 
     pub fn locate(&self, id: &str) -> Option<String> {
-        self.locate_in_space(id, self.current_space())
+        self.locate_in_space(id, self.layout())
     }
 
     pub fn create_folder(&mut self, name: String, children: Vec<String>) -> String {
@@ -461,13 +614,13 @@ impl Workspace {
                 items: children,
             },
         );
-        self.current_space_mut().pinned.push(id.clone());
+        self.layout_mut().pinned.push(id.clone());
         id
     }
 
     pub fn ungroup_folder(&mut self, id: &str) {
         let items = self.folders.remove(id).map(|f| f.items).unwrap_or_default();
-        let pinned = &mut self.current_space_mut().pinned;
+        let pinned = &mut self.layout_mut().pinned;
         if let Some(pos) = pinned.iter().position(|x| x == id) {
             pinned.splice(pos..=pos, items);
         }
@@ -481,7 +634,7 @@ impl Workspace {
             tab.sleeping = false;
         }
         let folder_id = self.locate(id);
-        let space = self.current_space_mut();
+        let space = self.layout_mut();
         if let Some((a, b)) = &mut space.split {
             if a != id && b != id {
                 if *a == space.active {
@@ -543,74 +696,55 @@ impl Workspace {
             },
         );
         if list == "today" {
-            self.current_space_mut().today.insert(0, id.clone());
+            self.layout_mut().today.insert(0, id.clone());
         } else if list == "pinned" {
-            self.current_space_mut().pinned.insert(0, id.clone());
+            self.layout_mut().pinned.insert(0, id.clone());
         } else if let Some(folder) = self.folders.get_mut(list) {
             folder.items.insert(0, id.clone());
             folder.expanded = true;
         } else {
-            self.current_space_mut().today.insert(0, id.clone());
+            self.layout_mut().today.insert(0, id.clone());
         }
         self.activate(&id, split);
         id
     }
 
     pub fn discard_attachment_tab(&mut self, id: &str) {
-        self.current_space_mut().today.retain(|t| t != id);
+        self.layout_mut().today.retain(|t| t != id);
         self.tabs.remove(id);
         self.repair_selection(None);
     }
 
     fn repair_selection(&mut self, preferred: Option<String>) {
-        let space_count = self.spaces.len();
-        for i in 0..space_count {
-            if self.spaces[i].id != self.current {
-                continue;
-            }
-            let ids: Vec<String> = self
-                .tab_ids_for_space(&self.spaces[i])
-                .into_iter()
-                .filter(|id| self.tabs.get(id).map(|t| !t.sleeping).unwrap_or(false))
-                .collect();
-            let prev_split = self.spaces[i].split.clone();
-            if let Some((a, b)) = &prev_split {
-                if !ids.contains(a) || !ids.contains(b) {
-                    self.spaces[i].split = None;
-                }
-            }
-            let active = self.spaces[i].active.clone();
-            if !active.is_empty() && !ids.contains(&active) {
-                let next = prev_split
-                    .as_ref()
-                    .and_then(|(a, b)| {
-                        if ids.contains(a) {
-                            Some(a.clone())
-                        } else if ids.contains(b) {
-                            Some(b.clone())
-                        } else {
-                            None
-                        }
-                    })
-                    .or_else(|| preferred.as_ref().filter(|p| ids.contains(p)).cloned())
-                    .or_else(|| {
-                        self.spaces[i]
-                            .today
-                            .first()
-                            .filter(|t| ids.contains(t))
-                            .cloned()
-                    })
-                    .or_else(|| ids.first().cloned())
-                    .unwrap_or_default();
-                self.spaces[i].active = next.clone();
-                if !next.is_empty() {
-                    if let Some(fid) = self.locate_in_space(&next, &self.spaces[i]) {
-                        if let Some(folder) = self.folders.get_mut(&fid) {
-                            folder.expanded = true;
-                        }
-                    }
-                }
-            }
+        let ids: Vec<_> = self
+            .current_tab_ids()
+            .into_iter()
+            .filter(|id| self.tabs.get(id).is_some_and(|t| !t.sleeping))
+            .collect();
+        let layout = self.layout_mut();
+        let previous = layout.split.clone();
+        if previous
+            .as_ref()
+            .is_some_and(|(a, b)| !ids.contains(a) || !ids.contains(b))
+        {
+            layout.split = None;
+        }
+        if layout.active.is_empty() || ids.contains(&layout.active) {
+            return;
+        }
+        let next = previous
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .chain(preferred)
+            .find(|id| ids.contains(id))
+            .or_else(|| layout.today.first().filter(|id| ids.contains(id)).cloned())
+            .or_else(|| ids.first().cloned())
+            .unwrap_or_default();
+        layout.active = next.clone();
+        if let Some(fid) = self.locate(&next)
+            && let Some(folder) = self.folders.get_mut(&fid)
+        {
+            folder.expanded = true;
         }
     }
 
@@ -634,7 +768,7 @@ impl Workspace {
         let mut old_index = None;
         let mut neighbor = None;
         if source == "today" {
-            let list = &mut self.current_space_mut().today;
+            let list = &mut self.layout_mut().today;
             if let Some(pos) = list.iter().position(|x| x == id) {
                 old_index = Some(pos);
                 list.remove(pos);
@@ -644,7 +778,7 @@ impl Workspace {
                     .cloned();
             }
         } else if source == "pinned" {
-            let list = &mut self.current_space_mut().pinned;
+            let list = &mut self.layout_mut().pinned;
             if let Some(pos) = list.iter().position(|x| x == id) {
                 old_index = Some(pos);
                 list.remove(pos);
@@ -678,20 +812,15 @@ impl Workspace {
             }
         }
         let inserted_id = id.to_string();
-        if to.list == "today" {
-            if let Some(space) = self.spaces.iter_mut().find(|s| s.id == dest_space_id) {
-                let idx = insert_at
-                    .unwrap_or(space.today.len())
-                    .min(space.today.len());
-                space.today.insert(idx, inserted_id.clone());
-            }
-        } else if to.list == "pinned" {
-            if let Some(space) = self.spaces.iter_mut().find(|s| s.id == dest_space_id) {
-                let idx = insert_at
-                    .unwrap_or(space.pinned.len())
-                    .min(space.pinned.len());
-                space.pinned.insert(idx, inserted_id.clone());
-            }
+        if matches!(to.list.as_str(), "today" | "pinned") {
+            let layout = self.layout_mut();
+            let list = if to.list == "today" {
+                &mut layout.today
+            } else {
+                &mut layout.pinned
+            };
+            let idx = insert_at.unwrap_or(list.len()).min(list.len());
+            list.insert(idx, inserted_id.clone());
         } else if let Some(folder) = self.folders.get_mut(&to.list) {
             let idx = insert_at
                 .unwrap_or(folder.items.len())
@@ -708,14 +837,10 @@ impl Workspace {
                 tab.home = Some(tab.url().to_string());
             }
         }
-        if self.tabs.contains_key(id) {
-            if let Some(space) = self.spaces.iter_mut().find(|s| s.id == dest_space_id) {
-                if space.active.is_empty() {
-                    space.active = id.to_string();
-                    if let Some(tab) = self.tabs.get_mut(id) {
-                        tab.sleeping = false;
-                    }
-                }
+        if self.layout().active.is_empty() && self.tabs.contains_key(id) {
+            self.layout_mut().active = id.to_string();
+            if let Some(tab) = self.tabs.get_mut(id) {
+                tab.sleeping = false;
             }
         }
         self.repair_selection(neighbor);
@@ -739,7 +864,7 @@ impl Workspace {
 
     pub fn close_tabs(&mut self, ids: &[String]) {
         let mut neighbor = None;
-        let active_before = self.current_space().active.clone();
+        let active_before = self.layout().active.clone();
         let current_space_id = self.current.clone();
         for id in ids {
             let Some(source) = self.locate(id) else {
@@ -749,7 +874,7 @@ impl Workspace {
                 continue;
             }
             let removed_neighbor = if source == "today" {
-                let list = &mut self.current_space_mut().today;
+                let list = &mut self.layout_mut().today;
                 list.iter().position(|x| x == id).map(|pos| {
                     list.remove(pos);
                     list.get(pos)
@@ -757,7 +882,7 @@ impl Workspace {
                         .cloned()
                 })
             } else if source == "pinned" {
-                let list = &mut self.current_space_mut().pinned;
+                let list = &mut self.layout_mut().pinned;
                 list.iter().position(|x| x == id).map(|pos| {
                     list.remove(pos);
                     list.get(pos)
@@ -781,7 +906,9 @@ impl Workspace {
                     neighbor = Some(n);
                 }
             }
-            if let Some(tab) = self.tabs.remove(id) {
+            if let Some(tab) = self.tabs.remove(id)
+                && !self.is_private()
+            {
                 self.archive.insert(
                     0,
                     ArchiveEntry {
@@ -812,7 +939,7 @@ impl Workspace {
         tab.sleeping = false;
         let tab_id = tab.id.clone();
         self.tabs.insert(tab_id.clone(), tab);
-        self.current_space_mut().today.insert(0, tab_id.clone());
+        self.layout_mut().today.insert(0, tab_id.clone());
         self.activate(&tab_id, false);
     }
 
@@ -822,7 +949,7 @@ impl Workspace {
         }
         let ids = self.current_tab_ids();
         self.close_tabs(&ids);
-        let folder_ids: Vec<String> = self.current_space().pinned.clone();
+        let folder_ids: Vec<String> = self.layout().pinned.clone();
         for fid in folder_ids {
             self.folders.remove(&fid);
         }
@@ -1251,5 +1378,66 @@ fn collect_all_bookmarks(
                 collect_all_bookmarks(&folder.children, &next, out);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod window_tests {
+    use super::*;
+    #[test]
+    fn private_tabs_have_no_space_archive_or_persistent_snapshot() -> anyhow::Result<()> {
+        let mut normal = Workspace::initial();
+        normal.open_tab("https://ordinary.test".into(), "today", false, None);
+        let mut private = Workspace::private();
+        assert!(!private.sync_shared(&normal));
+        assert!(
+            private.spaces.is_empty() && private.tabs.is_empty() && private.favorites.is_empty()
+        );
+        assert!(private.disable_web_passwords);
+        let first = private.open_tab("https://private.test/1".into(), "today", false, None);
+        let second = private.open_tab("https://private.test/2".into(), "today", true, None);
+        assert!(private.layout().split.is_some());
+        normal.include_tabs(&private, false);
+        assert_eq!(normal.tabs.len(), 1);
+        private.close_page(&second);
+        assert_eq!(private.layout().active, first);
+        assert!(private.layout().split.is_none());
+        private.close_page(&first);
+        assert!(private.archive.is_empty() && private.tabs.is_empty());
+        let tmp = tempfile::tempdir()?;
+        let (mut store, _) = crate::storage::Store::open(tmp.path().to_owned())?;
+        assert!(store.save(&private).is_err());
+        Ok(())
+    }
+    #[test]
+    fn ordinary_windows_share_bookmarks_and_keep_their_own_tabs() -> anyhow::Result<()> {
+        let mut a = Workspace::initial();
+        let first = a.open_tab("https://a.test/".into(), "today", false, None);
+        let pin = a.open_tab("https://pin.test/".into(), "pinned", false, None);
+        let mut b = a.new_window();
+        assert_eq!(a.current, b.current);
+        assert!(b.layout().active.is_empty() && b.tabs.is_empty());
+        let second = b.open_tab("https://b.test/".into(), "today", false, None);
+        b.add_bookmark_item("B".into(), "https://b.test/".into(), "bm-root");
+        assert!(a.sync_shared(&b));
+        assert!(a.find_bookmark_by_url("https://b.test/").is_some());
+        assert_eq!(a.layout().active, pin);
+        assert!(!b.sync_shared(&a));
+        let mut snapshot = b.clone();
+        snapshot.include_tabs(&a, false);
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().to_owned();
+        let (mut store, _) = crate::storage::Store::open(root.clone())?;
+        store.save(&snapshot)?;
+        let (_, saved) = crate::storage::Store::open(root)?;
+        assert_eq!(saved.tabs.len(), 3);
+        assert_eq!(saved.layout().active, second);
+        b.include_tabs(&a, true);
+        assert_eq!(b.layout().active, second);
+        assert_eq!(b.layout().pinned, [pin]);
+        assert_eq!(b.archive[0].tab.id, first);
+        b.restore_tab(None);
+        assert_eq!(b.layout().active, first);
+        Ok(())
     }
 }

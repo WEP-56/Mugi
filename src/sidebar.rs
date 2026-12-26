@@ -99,7 +99,7 @@ impl MugiApp {
             48.0
         };
 
-        let space = self.workspace.current_space().clone();
+        let space = self.workspace.layout().clone();
         let active_id = space.active.clone();
         let split_pair = space.split.clone();
         let favorites = self.workspace.favorites.clone();
@@ -109,7 +109,7 @@ impl MugiApp {
         let spaces = &self.workspace.spaces;
         let selected = spaces
             .iter()
-            .position(|s| s.id == space.id)
+            .position(|s| s.id == self.workspace.current)
             .unwrap_or_default();
         let visible = dock_range(width - 2. * pad, spaces.len(), selected);
         let overflow = visible.len() < spaces.len();
@@ -345,7 +345,11 @@ impl MugiApp {
             }
         }
 
-        if favorites.is_empty() && self.drag.pointer.is_some() && !compact {
+        if !self.workspace.is_private()
+            && favorites.is_empty()
+            && self.drag.pointer.is_some()
+            && !compact
+        {
             container = container.child(
                 div()
                     .mx(px(pad))
@@ -373,7 +377,7 @@ impl MugiApp {
             .pb(px(8.0));
 
         // Section 1: Space Bookmarks Directory Tree (hidden in compact rail)
-        if !compact {
+        if !compact && !self.workspace.is_private() {
             let muted = theme.muted;
             let ink = theme.ink;
             let hover_bg = theme.hover;
@@ -559,7 +563,9 @@ impl MugiApp {
                 ));
             }
         }
-        scroll_body = scroll_body.child(pinned_section);
+        if !self.workspace.is_private() || !pinned_ids.is_empty() {
+            scroll_body = scroll_body.child(pinned_section);
+        }
 
         // Section 3: Temporary (Today) Tabs + New Tab button
         let mut today_section = div().flex().flex_col();
@@ -635,6 +641,13 @@ impl MugiApp {
                 ),
         );
 
+        if self.workspace.is_private() {
+            return container
+                .when_some(self.activity_strip(compact, theme, cx), |d, strip| {
+                    d.child(strip)
+                })
+                .into_any_element();
+        }
         // Bottom dock: Archive | Space Switcher Icons | Add
         let muted = theme.muted;
         let ink = theme.ink;

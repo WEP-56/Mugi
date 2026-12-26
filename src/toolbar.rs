@@ -33,7 +33,7 @@ impl MugiApp {
             ("top-split-view", 32., 18.5)
         };
         let active = self.workspace.active_tab();
-        let split = self.workspace.current_space().split.is_some();
+        let split = self.workspace.layout().split.is_some();
         let offered = self.motion.split_offered();
         let over = offered && self.drag.over_split_button();
         let accent = gpui::rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc });
@@ -332,7 +332,16 @@ impl MugiApp {
             .text_color(ink)
             .when(pressed, |d| d.bg(hover_bg))
             .hover(move |s| s.bg(hover_bg))
-            .when(show_name, |d| {
+            .when(self.workspace.is_private(), |d| {
+                let color = gpui::rgb(if theme.is_dark() { 0xc1b3ff } else { 0x5d42a0 }).into();
+                d.gap(px(7.))
+                    .text_color(color)
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ui_icon("icons/ui/private.svg", icon_size.min(21.), color))
+                    .when(show_name, |d| d.child("无痕浏览"))
+            })
+            .when(show_name && !self.workspace.is_private(), |d| {
                 d.child(
                     gpui::svg()
                         .path("icons/mugi-wordmark.svg")
@@ -341,7 +350,9 @@ impl MugiApp {
                         .text_color(ink),
                 )
             })
-            .when(!show_name, |d| d.child(mugi_mark(icon_size, ink)));
+            .when(!show_name && !self.workspace.is_private(), |d| {
+                d.child(mugi_mark(icon_size, ink))
+            });
         base.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             let pos = window.mouse_position();
             this.open_menu(
@@ -622,32 +633,35 @@ impl MugiApp {
                         this.open_command(CommandMode::Address, None, window, cx);
                     })),
             )
-            .when(active.is_some() && show_star && !m.compact_440, |d| {
-                let star_color = if bookmarked { ink } else { muted };
-                let star_path = if bookmarked {
-                    "icons/ui/star-filled.svg"
-                } else {
-                    "icons/ui/star.svg"
-                };
-                d.child(
-                    div()
-                        .id(SharedString::from(format!("{prefix}-addr-star")))
-                        .flex_none()
-                        .w(px(tool_w))
-                        .h(px(28.0))
-                        .rounded(px(6.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .active(|s| s.opacity(0.75))
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(ui_icon(star_path, 15.5, star_color))
-                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                            this.bookmark_current_tab(window, cx);
-                        })),
-                )
-            })
+            .when(
+                active.is_some() && !self.workspace.is_private() && show_star && !m.compact_440,
+                |d| {
+                    let star_color = if bookmarked { ink } else { muted };
+                    let star_path = if bookmarked {
+                        "icons/ui/star-filled.svg"
+                    } else {
+                        "icons/ui/star.svg"
+                    };
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("{prefix}-addr-star")))
+                            .flex_none()
+                            .w(px(tool_w))
+                            .h(px(28.0))
+                            .rounded(px(6.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .active(|s| s.opacity(0.75))
+                            .hover(move |s| s.bg(hover_bg))
+                            .child(ui_icon(star_path, 15.5, star_color))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.bookmark_current_tab(window, cx);
+                            })),
+                    )
+                },
+            )
             .when_some(url.filter(|_| !m.compact_350), |d, copy_url| {
                 let icon = if copied {
                     "icons/ui/check.svg"

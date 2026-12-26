@@ -108,7 +108,7 @@ fn web_url(s: &str) -> Option<String> {
         .filter(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
         .map(Into::into)
 }
-// A single writer per data directory. Forward external URL launches to that window.
+// A single writer per data directory. Route external URLs to an ordinary window.
 pub fn launches() -> Result<Option<async_channel::Receiver<String>>> {
     let mut hash = DefaultHasher::new();
     crate::storage::root()?.hash(&mut hash);

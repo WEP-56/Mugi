@@ -80,6 +80,7 @@ impl Store {
         let mut w = Workspace {
             preferences: index.preferences,
             spaces: vec![],
+            private_tabs: None,
             current: index.current,
             theme: index.theme,
             toolbar_mode: index.toolbar_mode,
@@ -127,6 +128,7 @@ impl Store {
             .collect()
     }
     pub fn save(&mut self, w: &Workspace) -> Result<()> {
+        ensure!(!w.is_private(), "private windows cannot be saved");
         let index = toml::to_string(&Index {
             preferences: w.preferences.clone(),
             spaces: w.spaces.iter().map(|s| s.id.clone()).collect(),

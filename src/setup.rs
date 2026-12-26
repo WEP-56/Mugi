@@ -6,6 +6,7 @@ use crate::{
 };
 use gpui::{AnyElement, Div, FontWeight, img, rgb, svg};
 use std::time::Instant;
+mod extensions;
 mod passwords;
 
 #[derive(Default)]
@@ -237,6 +238,10 @@ impl MugiApp {
         self.jump(0, w, cx);
     }
     pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_private() {
+            self.show_notice("请在普通窗口中打开设置", None, cx);
+            return;
+        }
         if let Some(h) = self.active_host() {
             let _ = h.focus_parent();
         }
@@ -467,13 +472,13 @@ impl MugiApp {
         }
         let mut actions = row().h(px(36.));
         if s.preview.is_some() {
-            actions = actions.child(button("确认导入", true, t, cx, |a, _, _| {
+            actions = actions.child(button("确认导入", true, t, cx, |a, _, cx| {
                 let s = &mut a.setup;
                 if let Some(p) = s.preview.take() {
                     let name = s.profiles[s.source].name.clone();
                     s.message = format!("已导入  ·  {}", p.apply(&mut a.workspace, name.clone()));
                     s.result = name;
-                    a.save_session();
+                    a.save_session(cx);
                 }
             }))
         } else if s.busy {
@@ -511,7 +516,7 @@ impl MugiApp {
         if self.in_setup() {
             self.setup.step == 5
         } else {
-            matches!(self.panel, Some(Panel::Settings)) && self.setup.tab == 5
+            matches!(self.panel, Some(Panel::Settings)) && self.setup.tab == 6
         }
     }
 
@@ -850,7 +855,7 @@ impl MugiApp {
     }
     pub fn settings_popup(&self, t: &Theme, w: &Window, cx: &mut Context<Self>) -> AnyElement {
         let mut tabs = row();
-        for (i, name) in ["常规", "导入", "默认浏览器", "数据与下载", "密码"]
+        for (i, name) in ["常规", "导入", "默认浏览器", "数据与下载", "密码", "扩展"]
             .into_iter()
             .enumerate()
         {
@@ -904,7 +909,7 @@ impl MugiApp {
                     false,
                     t,
                     cx,
-                    |a, _, _| a.setup.tab = 5,
+                    |a, _, _| a.setup.tab = 6,
                 )))
                 .child(line("首次设置").child(button(
                     "重新运行首次引导",
@@ -913,7 +918,7 @@ impl MugiApp {
                     cx,
                     Self::replay_setup,
                 ))),
-            5 => {
+            6 => {
                 let mut tricks = row().justify_center();
                 for (label, action) in [
                     ("踩奶", "knead"),
@@ -939,6 +944,7 @@ impl MugiApp {
             1 => self.import_view(t, cx),
             2 => self.default_view(t, w, cx),
             4 => self.passwords_view(t, cx),
+            5 => self.extension_settings(t, cx),
             _ => column()
                 .child(note(
                     format!(
@@ -979,7 +985,8 @@ impl MugiApp {
         column()
             .id("settings-popup")
             .child(self.overlay_marker(18., t.surface))
-            .w(px(508.))
+            .w(px(if self.setup.tab == 5 { 566. } else { 508. }))
+            .max_w(px((f32::from(w.viewport_size().width) - 24.).max(290.)))
             .p(px(22.))
             .gap(px(17.))
             .rounded(px(18.))
@@ -993,7 +1000,7 @@ impl MugiApp {
                     .child(div().flex_1().text_size(px(18.)).child("设置"))
                     .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
             )
-            .child(tabs)
+            .child(tabs.flex_wrap())
             .child(
                 div()
                     .id("settings-body")
@@ -1050,7 +1057,7 @@ impl MugiApp {
         self.setup.replay = false;
         self.setup.preview = None;
         self.setup.token += 1;
-        self.save_session();
+        self.save_session(cx);
         w.focus(&self.focus_handle, cx);
         cx.notify();
     }

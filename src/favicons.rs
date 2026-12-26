@@ -12,6 +12,12 @@ pub type SavedIcons = HashMap<String, u64>;
 #[derive(Clone, Debug, Default)]
 pub struct Icons(Arc<HashMap<String, Arc<Image>>>);
 
+impl PartialEq for Icons {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 fn key(raw: &str) -> Option<String> {
     let url = url::Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https") {

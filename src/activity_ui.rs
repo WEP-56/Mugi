@@ -657,9 +657,9 @@ impl MugiApp {
                         t.muted,
                     ))
                     .child(if media {
-                        "当前空间没有正在播放的内容"
+                        "没有正在播放的内容"
                     } else {
-                        "当前空间还没有下载记录"
+                        "暂无下载记录"
                     }),
             );
         } else if media {
@@ -761,17 +761,21 @@ impl MugiApp {
                     .text_size(px(11.5))
                     .text_color(t.muted)
                     .child(ui_icon(
-                        self.workspace.current_space().icon.icon_path(),
+                        if self.workspace.is_private() {
+                            "icons/ui/private.svg"
+                        } else {
+                            self.workspace.current_space().icon.icon_path()
+                        },
                         14.,
                         t.muted,
                     ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(self.workspace.current_space().name.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().child(
+                        if self.workspace.is_private() {
+                            "无痕浏览".to_string()
+                        } else {
+                            self.workspace.current_space().name.clone()
+                        },
+                    ))
                     .when(!media && files.iter().any(|d| !d.active()), |d| {
                         d.child(
                             div()

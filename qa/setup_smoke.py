@@ -63,7 +63,7 @@ try:
     with sqlite3.connect(base/'Mugi/spaces'/index()['current']/'state.sqlite3') as db:
         data=json.loads(db.execute('SELECT body FROM session').fetchone()[0])[1]
         assert len(data['visits'])==1 and len(data['bookmarks'])==1
-    click(20,24);capture('menu');click(75,205);capture('settings')
+    click(20,24);capture('menu');click(75,277);capture('settings')
     click(width/2-145,height/2-158);capture('settings-import')
 finally:stop()
 
@@ -84,7 +84,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
         size = width, height
         time.sleep(.6)
         for full in [False, True]:
-            click(20,24); click(75,205); capture('replay-settings')
+            click(20,24); click(75,277); capture('replay-settings')
             click(width/2+160,height/2+209); capture('replay')
             if full:
                 click(width/2-240,height/2+46); capture('replay-space')

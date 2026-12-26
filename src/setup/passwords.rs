@@ -94,6 +94,9 @@ impl PasswordPage {
 }
 impl MugiApp {
     pub(crate) fn open_passwords(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.is_private() {
+            return;
+        }
         if !matches!(self.panel, Some(Panel::Settings)) {
             self.settings(w, cx);
         }
@@ -117,7 +120,7 @@ impl MugiApp {
             clear_web: ClearWeb::Idle,
             vault,
             space,
-            tab: self.workspace.current_space().active.clone(),
+            tab: self.workspace.layout().active.clone(),
             accounts: vec![],
             access: Access::default(),
             editor: None,
@@ -137,7 +140,7 @@ impl MugiApp {
             && (!matches!(self.panel, Some(Panel::Settings))
                 || self.setup.tab != 4
                 || p.space != self.workspace.current
-                || p.tab != self.workspace.current_space().active)
+                || p.tab != self.workspace.layout().active)
         {
             self.leave_passwords();
         }

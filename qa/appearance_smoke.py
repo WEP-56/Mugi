@@ -57,16 +57,16 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as server:
         wait(lambda:any(x.startswith('/dark=') for x in seen))
         time.sleep(.8)
         assert capture('page').getpixel((1100,520))[0]<60 and '/dark=true' in seen
-        click(20,24);click(75,205);capture('settings')
-        click(680,317)
+        click(20,24);click(75,277);capture('settings')
+        click(682,294)
         wait(lambda:'/dark=false' in seen)
         assert capture('light').getpixel((1100,520))[0]>220
-        click(741,317)
+        click(745,294)
         wait(lambda:seen.count('/dark=true')==2)
-        click(798,506)
+        click(846,482)
         assert capture('native').getpixel((1100,520))[0]>220
-        click(798,506)
-        click(833,212);click(548,24);capture('site')
+        click(846,482)
+        click(835,190);click(548,24);capture('site')
         click(695,155)
         assert capture('exception').getpixel((1100,520))[0]>220
         click(548,24);click(695,155)
@@ -96,7 +96,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as server:
         assert capture('matched').crop(row).tobytes()==original
         type_text('nomatch')
         assert capture('filtered').crop(row).tobytes()!=original
-        click(430,245);click(750,268)
+        click(430,245);click(755,243)
         assert capture('reopened').crop(row).tobytes()==original
         print('Theme switching, per-site exception, and password entry passed')
     finally:

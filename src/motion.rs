@@ -300,7 +300,7 @@ impl MugiApp {
             motion.space.snap(false);
         }
         moving |= motion.space.step(true, now, 175., instant);
-        let active = &self.workspace.current_space().active;
+        let active = &self.workspace.layout().active;
         if *active != motion.active {
             motion.active.clone_from(active);
             motion.selection.snap(false);

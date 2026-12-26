@@ -393,7 +393,7 @@ impl MugiApp {
         let id = &item.id;
         let w = &self.workspace;
         if let Zone::SplitButton(active) = zone {
-            return w.current_space().active == *active
+            return w.layout().active == *active
                 && id != active
                 && (item.url.is_some()
                     || w.tabs.contains_key(id)
@@ -590,7 +590,7 @@ impl MugiApp {
                 }
             }
             Zone::Split(dest) | Zone::SplitButton(dest) => {
-                let space = self.workspace.current_space();
+                let space = self.workspace.layout();
                 if !self.workspace.tabs.contains_key(&dest) || (from_button && space.active != dest)
                 {
                     return;
@@ -610,7 +610,7 @@ impl MugiApp {
                 } else {
                     return;
                 };
-                self.workspace.current_space_mut().split = Some(if keep_right {
+                self.workspace.layout_mut().split = Some(if keep_right {
                     (second.clone(), dest.clone())
                 } else {
                     (dest.clone(), second.clone())
@@ -662,8 +662,8 @@ impl MugiApp {
                             return;
                         };
                         let rows = match list.as_str() {
-                            "pinned" => &self.workspace.current_space().pinned,
-                            "today" => &self.workspace.current_space().today,
+                            "pinned" => &self.workspace.layout().pinned,
+                            "today" => &self.workspace.layout().today,
                             _ => &self.workspace.folders[&list].items,
                         };
                         let Some(i) = rows.iter().position(|s| s == &dest) else {

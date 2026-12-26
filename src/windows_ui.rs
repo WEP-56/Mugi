@@ -1,0 +1,330 @@
+//! One session writer for ordinary windows. Private windows never join that session.
+use super::*;
+use gpui::{Global, WeakEntity, WindowHandle, WindowId};
+use std::rc::{Rc, Weak};
+use tempfile::TempDir;
+
+#[derive(Default)]
+pub(crate) struct Windows {
+    normal: Vec<(WindowId, WeakEntity<MugiApp>)>,
+    private: Weak<TempDir>,
+    writer: Option<session::Worker>,
+    cleanup: Vec<std::thread::JoinHandle<()>>,
+}
+impl Global for Windows {}
+
+fn open(
+    app: &mut App,
+    private: Option<Rc<TempDir>>,
+    first: bool,
+) -> gpui::Task<Result<WindowHandle<MugiApp>>> {
+    let small = first && storage::needs_setup();
+    let mut bounds = Bounds::centered(
+        None,
+        if small {
+            size(px(820.), px(540.))
+        } else {
+            size(px(1260.), px(800.))
+        },
+        app,
+    );
+    if let Some(display) = app.primary_display() {
+        let shift = px((app.windows().len() % 5) as f32 * 22.);
+        let available = display.visible_bounds();
+        bounds.origin.x += shift.min(available.right() - bounds.right());
+        bounds.origin.y += shift.min(available.bottom() - bounds.bottom());
+    }
+    let title = if private.is_some() {
+        "Mugi · 无痕浏览"
+    } else {
+        "Mugi"
+    };
+    app.open_window(
+        WindowOptions {
+            titlebar: Some(TitlebarOptions {
+                title: Some(title.into()),
+                appears_transparent: true,
+                ..Default::default()
+            }),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(560.), px(480.))),
+            ..Default::default()
+        },
+        move |window, cx| cx.new(|cx| MugiApp::new(window, cx, private, first)),
+    )
+}
+
+pub fn start(app: &mut App, launches: async_channel::Receiver<String>) {
+    app.set_global(Windows::default());
+    // GPUI fires on_window_closed before it releases the root entity. Let
+    // release_session close controllers and enqueue cleanup before quitting.
+    app.set_quit_mode(gpui::QuitMode::Explicit);
+    app.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.spawn(async move |cx| {
+                let jobs =
+                    cx.update(|app| std::mem::take(&mut app.global_mut::<Windows>().cleanup));
+                cx.background_executor()
+                    .spawn(async move {
+                        for job in jobs {
+                            let _ = job.join();
+                        }
+                    })
+                    .await;
+                cx.update(|app| {
+                    if app.windows().is_empty() {
+                        app.quit();
+                    }
+                });
+            })
+            .detach();
+        }
+    })
+    .detach();
+    let first = open(app, None, true);
+    app.spawn(async move |cx| {
+        if let Err(error) = first.await {
+            cx.update(|app| app.quit());
+            return Err(error);
+        }
+        // A forwarded link always belongs to an ordinary window, even if the
+        // last ordinary window was closed while a private window stayed open.
+        while let Ok(url) = launches.recv().await {
+            let target = cx.update(|app| {
+                let id = app.global::<Windows>().normal.last()?.0;
+                app.windows()
+                    .into_iter()
+                    .find(|w| w.window_id() == id)?
+                    .downcast::<MugiApp>()
+            });
+            let target = match target {
+                Some(h) => h,
+                None => cx.update(|app| open(app, None, true)).await?,
+            };
+            let _ = target.update(cx, |this, w, cx| {
+                w.activate_window();
+                if !url.is_empty() {
+                    this.go(&url, CommandMode::New, None, None, cx);
+                }
+            });
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .detach_and_log_err(app);
+    app.activate(true);
+}
+
+impl MugiApp {
+    pub fn new_window(&mut self, private: bool, cx: &mut Context<Self>) {
+        self.close_panel(cx);
+        let dir = if private {
+            let windows = cx.global_mut::<Windows>();
+            let dir = match windows.private.upgrade() {
+                Some(dir) => dir,
+                None => match tempfile::Builder::new().prefix("Mugi-InPrivate-").tempdir() {
+                    Ok(dir) => Rc::new(dir),
+                    Err(_) => {
+                        self.show_notice("无法创建无痕窗口，请检查临时目录权限", None, cx);
+                        return;
+                    }
+                },
+            };
+            windows.private = Rc::downgrade(&dir);
+            Some(dir)
+        } else {
+            None
+        };
+        let task = open(cx, dir, false);
+        cx.spawn(async move |weak, cx| {
+            if let Err(e) = task.await {
+                tracing::error!(%e,"open browser window");
+                let _ = weak.update(cx, |app, cx| app.show_notice("无法创建窗口", None, cx));
+            }
+        })
+        .detach();
+    }
+
+    pub fn normal_peers(&self, cx: &App) -> Vec<Entity<Self>> {
+        if self.private.is_some() {
+            return Vec::new();
+        }
+        cx.global::<Windows>()
+            .normal
+            .iter()
+            .filter(|(id, _)| *id != self.window_id)
+            .filter_map(|(_, weak)| weak.upgrade())
+            .collect()
+    }
+    pub fn activated(&self, cx: &mut Context<Self>) {
+        let list = &mut cx.global_mut::<Windows>().normal;
+        if let Some(i) = list.iter().position(|(id, _)| *id == self.window_id) {
+            let entry = list.remove(i);
+            list.push(entry);
+        }
+    }
+    pub fn init_session(
+        window_id: WindowId,
+        private: bool,
+        first: bool,
+        cx: &mut Context<Self>,
+    ) -> (Option<storage::Store>, Workspace, extensions::Manager) {
+        if private {
+            return (None, Workspace::private(), Default::default());
+        }
+        let source = cx
+            .global::<Windows>()
+            .normal
+            .last()
+            .and_then(|(_, weak)| weak.upgrade());
+        let weak = cx.weak_entity();
+        cx.global_mut::<Windows>().normal.push((window_id, weak));
+        if let Some(source) = source {
+            let source = source.read(cx);
+            return (
+                None,
+                source.workspace.new_window(),
+                source.extensions.for_window(),
+            );
+        }
+        let (store, mut workspace) = match storage::root().and_then(storage::Store::open) {
+            Ok((db, w)) => (Some(db), w),
+            Err(error) => {
+                tracing::error!(%error,"cannot open session");
+                (None, Workspace::initial())
+            }
+        };
+        if !first || workspace.preferences.start_empty {
+            workspace.layout_mut().active.clear();
+            workspace.layout_mut().split = None;
+        }
+        (store, workspace, extensions::Manager::new())
+    }
+    pub fn install_writer(mut db: storage::Store, cx: &mut Context<Self>) {
+        let (status, rx) = async_channel::unbounded();
+        cx.global_mut::<Windows>().writer = session::Worker::start(move |w| db.save(w), status)
+            .map_err(|error| tracing::error!(%error,"start session writer"))
+            .ok();
+        cx.spawn(async move |_, cx| {
+            while let Ok(failed) = rx.recv().await {
+                cx.update(|app| {
+                    for (_, weak) in app.global::<Windows>().normal.clone() {
+                        let _ = weak.update(app, |a, cx| {
+                            a.save_failed = failed;
+                            cx.notify();
+                        });
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+    pub fn writer_missing(&self, cx: &App) -> bool {
+        self.private.is_none() && cx.global::<Windows>().writer.is_none()
+    }
+    pub fn save_session(&self, cx: &App) {
+        if self.private.is_some() {
+            return;
+        }
+        let windows = cx.global::<Windows>();
+        if let Some(writer) = &windows.writer {
+            // Keep the most recently active window first regardless of which
+            // window triggered this write. Only the saved snapshot combines tabs.
+            let peers = self.normal_peers(cx);
+            let active = peers
+                .iter()
+                .map(|p| p.read(cx))
+                .find(|p| {
+                    windows
+                        .normal
+                        .last()
+                        .is_some_and(|(id, _)| *id == p.window_id)
+                })
+                .unwrap_or(self);
+            let mut snapshot = active.workspace.clone();
+            if active.window_id != self.window_id {
+                snapshot.include_tabs(&self.workspace, false);
+            }
+            for peer in peers.iter().map(|p| p.read(cx)) {
+                if peer.window_id != active.window_id {
+                    snapshot.include_tabs(&peer.workspace, false);
+                }
+            }
+            writer.save(snapshot);
+        }
+    }
+    pub fn observe_session(&mut self, cx: &mut Context<Self>) {
+        for peer in self.normal_peers(cx) {
+            peer.update(cx, |other, cx| {
+                let theme_changed = other.workspace.theme != self.workspace.theme;
+                let refresh = other.workspace.sync_shared(&self.workspace);
+                let extensions = other.extensions.sync_shared(&self.extensions);
+                if refresh || extensions {
+                    if theme_changed {
+                        other.sync_input_themes(cx);
+                    }
+                    other.sync_web_colors();
+                    cx.notify();
+                }
+            });
+        }
+        self.pending_save = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(350))
+                .await;
+            let _ = weak.update(cx, |app, cx| app.save_session(cx));
+        }));
+    }
+    pub fn release_session(&mut self, cx: &mut App) {
+        self.clear_password_clipboard();
+        self.pending_save = None;
+        // Only the closing window owns these WebView2 operations.
+        let transfers = std::mem::take(&mut self.activity.transfers);
+        let interrupted: Vec<_> = transfers.keys().cloned().collect();
+        drop(transfers);
+        for (_, page) in self.live.drain() {
+            let _ = page.host.close();
+        }
+        if let Some(private) = self.private.take() {
+            if let Ok(dir) = Rc::try_unwrap(private) {
+                // WebView2 releases file handles after the controllers close.
+                let jobs = &mut cx.global_mut::<Windows>().cleanup;
+                jobs.retain(|j| !j.is_finished());
+                jobs.push(std::thread::spawn(move || {
+                    for _ in 0..80 {
+                        std::thread::sleep(Duration::from_millis(75));
+                        if std::fs::remove_dir_all(dir.path()).is_ok() || !dir.path().exists() {
+                            return;
+                        }
+                    }
+                    tracing::warn!("WebView2 still holds temporary files");
+                }));
+            }
+            return;
+        }
+        cx.global_mut::<Windows>()
+            .normal
+            .retain(|(id, _)| *id != self.window_id);
+        if let Some(peer) = self.normal_peers(cx).last() {
+            peer.update(cx, |app, cx| {
+                for item in app
+                    .workspace
+                    .data
+                    .values_mut()
+                    .flat_map(|d| &mut d.downloads)
+                {
+                    if item.active() && interrupted.contains(&item.id) {
+                        item.status = crate::activity::Status::Interrupted;
+                    }
+                }
+                app.workspace.include_tabs(&self.workspace, true);
+                app.save_session(cx);
+                cx.notify();
+            });
+        } else {
+            self.save_session(cx);
+            if let Some(writer) = cx.global_mut::<Windows>().writer.take() {
+                writer.finish();
+            }
+        }
+    }
+}
