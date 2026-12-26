@@ -101,10 +101,7 @@ impl Page {
         tab.home.is_none()
             && !tab.sleeping
             && layout.active != id
-            && !layout
-                .split
-                .as_ref()
-                .is_some_and(|(a, b)| a == id || b == id)
+            && !layout.current_group().is_some_and(|g| g.tree.contains(id))
             && crate::sites::web_host(tab.url()).is_some_and(|h| !data.keep_awake.contains(&h))
             && !data.downloads.iter().any(|d| d.active())
     }
@@ -175,7 +172,7 @@ impl MugiApp {
 
     pub fn suspend_background(&mut self, manual: bool) {
         let prefs = &self.workspace.preferences.performance;
-        if !prefs.enabled || self.closing || self.drag.pointer.is_some() {
+        if !prefs.enabled || self.closing.is_some() || self.drag.pointer.is_some() {
             return;
         }
         let delay = prefs.delay(if prefs.pressure { memory_load() } else { 0 });
@@ -210,8 +207,9 @@ impl MugiApp {
         let Some(page) = self.live.get_mut(id) else {
             return;
         };
-        let allowed =
-            !self.closing && self.drag.pointer.is_none() && page.eligible(&self.workspace, id);
+        let allowed = self.closing.is_none()
+            && self.drag.pointer.is_none()
+            && page.eligible(&self.workspace, id);
         match event {
             Event::SleepChecked(token, safe) if page.idle.pending == Some(token) => {
                 if !safe || !allowed || page.host.suspend(token).is_err() {
@@ -260,10 +258,7 @@ impl Workspace {
                     && (!enabled
                         || layout.active == *id
                         || tab.home.is_some()
-                        || layout
-                            .split
-                            .as_ref()
-                            .is_some_and(|(a, b)| a == id || b == id)
+                        || layout.current_group().is_some_and(|g| g.tree.contains(id))
                         || (!data.keep_awake.is_empty()
                             && crate::sites::web_host(tab.url())
                                 .is_some_and(|h| data.keep_awake.contains(&h))))

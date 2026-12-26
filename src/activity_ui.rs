@@ -11,7 +11,7 @@ use gpui::{
     px, relative, rgb,
 };
 
-fn bytes(n: i64) -> String {
+pub(crate) fn bytes(n: i64) -> String {
     let mut n = n.max(0) as f64;
     for unit in ["B", "KB", "MB", "GB"] {
         if n < 1024. || unit == "GB" {

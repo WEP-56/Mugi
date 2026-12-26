@@ -156,10 +156,10 @@ impl MugiApp {
                 }
             }
         }
-        let split = space.split.clone();
+        let split = space.current_group().filter(|g| !g.solo);
         let active_id = space.active.clone();
-        let area_w = (m.width - left - right).max(200.0);
-        let area_h = (m.height - top - bottom).max(200.0);
+        let area_w = (m.width - left - right).max(1.0);
+        let area_h = (m.height - top - bottom).max(1.0);
 
         let mut container = div()
             .id("pages-area")
@@ -168,111 +168,148 @@ impl MugiApp {
             .left(px(left))
             .right(px(right))
             .bottom(px(bottom))
-            .flex()
-            .when(split.is_some() && m.narrow, |d| d.flex_col());
+            .flex();
 
-        // The New command has its own native canvas. Do not re-show a child HWND behind it.
         if self.gumi_new() {
             return container;
         }
-        if let Some((first_id, second_id)) = split {
-            let pane1_w = if m.narrow {
-                area_w
-            } else {
-                ((area_w - m.edge) * self.split_ratio).max(160.0)
-            };
-            let pane2_w = if m.narrow {
-                area_w
-            } else {
-                (area_w - m.edge - pane1_w).max(160.0)
-            };
-            let pane_h = if m.narrow {
-                ((area_h - m.edge) * self.split_ratio).clamp(88., area_h - m.edge - 88.)
-            } else {
-                area_h
-            };
-
-            let first_focused = first_id == active_id;
-            let second_focused = second_id == active_id;
-            let first_well = self.render_page_well(
-                &first_id,
-                true,
-                first_focused,
-                pane1_w,
-                pane_h,
-                m,
-                theme,
-                window,
-                cx,
-            );
-            let second_well = self.render_page_well(
-                &second_id,
-                true,
-                second_focused,
-                pane2_w,
-                if m.narrow {
-                    area_h - m.edge - pane_h
-                } else {
-                    pane_h
-                },
-                m,
-                theme,
-                window,
-                cx,
-            );
-
-            let hover = theme.hover;
-            let split_resizer = div()
-                .id("split-resizer")
-                .flex_none()
-                .rounded_full()
-                .when(m.narrow, |d| {
-                    d.h(px(m.edge)).w_full().cursor(CursorStyle::ResizeUpDown)
-                })
-                .when(!m.narrow, |d| {
-                    d.w(px(m.edge))
-                        .h_full()
-                        .cursor(CursorStyle::ResizeLeftRight)
-                })
-                .hover(move |s| s.bg(hover))
-                .active(move |s| s.bg(hover))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|this, _, _, cx| {
-                        if let Some((a, b)) = &mut this.workspace.layout_mut().split {
-                            std::mem::swap(a, b);
-                            cx.notify();
-                        }
-                    }),
-                )
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                        if ev.click_count >= 2 {
-                            this.split_ratio = 0.5;
-                            this.resizing = None;
-                        } else {
-                            this.resizing = Some(ResizeDrag::Split);
-                        }
-                        cx.notify();
-                    }),
+        if let Some(group) = split {
+            let plan = group
+                .tree
+                .plan(crate::split::Rect::size(area_w, area_h), m.edge);
+            for (id, r) in plan.pages {
+                let well = self.render_page_well(
+                    id,
+                    true,
+                    id == active_id,
+                    r.w,
+                    r.h,
+                    m,
+                    theme,
+                    window,
+                    cx,
                 );
-            if m.narrow {
-                container = container
-                    .child(div().w_full().h(px(pane_h)).flex_none().child(first_well))
-                    .child(split_resizer)
-                    .child(div().w_full().flex_1().min_h_0().child(second_well));
-            } else {
-                container = container
-                    .child(div().w(px(pane1_w)).h_full().flex_none().child(first_well))
-                    .child(split_resizer)
-                    .child(div().flex_1().min_w_0().h_full().child(second_well));
+                container = container.child(
+                    div()
+                        .absolute()
+                        .left(px(r.x))
+                        .top(px(r.y))
+                        .w(px(r.w))
+                        .h(px(r.h))
+                        .child(well),
+                );
+            }
+            let mut bars = plan
+                .handles
+                .iter()
+                .map(|h| (*h, h.bar, false))
+                .collect::<Vec<_>>();
+            if let [root, a, b] = plan.handles.as_slice()
+                && a.key == 2
+                && b.key == 3
+                && a.vertical != root.vertical
+                && a.vertical == b.vertical
+                && (if a.vertical {
+                    a.bar.x - b.bar.x
+                } else {
+                    a.bar.y - b.bar.y
+                })
+                .abs()
+                    < 1.
+            {
+                let mut center = root.bar;
+                if a.vertical {
+                    center.x = a.bar.x;
+                    center.w = a.bar.w;
+                } else {
+                    center.y = a.bar.y;
+                    center.h = a.bar.h;
+                }
+                bars.push((*root, center, true));
+            }
+            for (handle, r, cross) in bars {
+                let key = handle.key;
+                let hover = theme.hover;
+                let mut grip = div()
+                    .id(("split-grip", if cross { 0 } else { key as usize }))
+                    .absolute()
+                    .left(px(r.x))
+                    .top(px(r.y))
+                    .w(px(r.w))
+                    .h(px(r.h))
+                    .rounded_full()
+                    .cursor(if cross {
+                        CursorStyle::Crosshair
+                    } else if handle.vertical {
+                        CursorStyle::ResizeLeftRight
+                    } else {
+                        CursorStyle::ResizeUpDown
+                    })
+                    .hover(move |s| s.bg(hover))
+                    .active(move |s| s.bg(hover))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            this.open_menu(crate::MenuKind::Divider(key), ev.position, None, cx);
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if ev.click_count >= 2 {
+                                if let Some(g) = this.workspace.layout_mut().current_mut() {
+                                    if cross {
+                                        g.tree.equalize()
+                                    } else {
+                                        g.tree.set_ratio(key, 0.5);
+                                    }
+                                }
+                                this.resizing = None;
+                            } else {
+                                this.resizing = Some(ResizeDrag::Split(handle, cross));
+                            }
+                            cx.notify();
+                        }),
+                    );
+                if let Some(ResizeDrag::Split(h, c)) = self.resizing
+                    && h.key == key
+                    && c == cross
+                {
+                    let t = handle.fraction(r.x + r.w / 2., r.y + r.h / 2.);
+                    let label = if cross {
+                        format!(
+                            "{:.0}% × {:.0}%",
+                            t * 100.,
+                            100. * if handle.vertical {
+                                (r.y + r.h / 2.) / area_h
+                            } else {
+                                (r.x + r.w / 2.) / area_w
+                            }
+                        )
+                    } else {
+                        format!("{:.0}% · {:.0}%", t * 100., 100. - 100. * t)
+                    };
+                    grip = grip.flex().items_center().justify_center().child(
+                        div()
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded_md()
+                            .bg(theme.surface)
+                            .text_color(theme.ink)
+                            .text_xs()
+                            .child(self.overlay_marker(6., theme.surface))
+                            .child(label),
+                    );
+                }
+                container = container.child(grip);
             }
         } else {
             let well = self.render_page_well(
                 &active_id, false, true, area_w, area_h, m, theme, window, cx,
             );
-            container = container.child(div().flex_1().min_w_0().h_full().child(well));
+            container = container.child(div().size_full().child(well));
         }
 
         // Sidebar edge resizer (desktop with visible sidebar)
@@ -325,6 +362,8 @@ impl MugiApp {
             None => self.render_blank_page(theme, cx),
             Some(t)
                 if self.extension_url(t.url())
+                    || t.url() == "about:blank"
+                    || t.url().starts_with("file://")
                     || t.url().starts_with("http://")
                     || t.url().starts_with("https://") =>
             {
@@ -346,12 +385,36 @@ impl MugiApp {
 
         let mut well = div()
             .id(SharedString::from(format!("page-well-{tab_id_owned}")))
+            .child(
+                self.drop_zone(crate::drag::Zone::Pane(
+                    tab_id.to_owned(),
+                    crate::split::Edge::Center,
+                    self.workspace
+                        .layout()
+                        .group(tab_id)
+                        .is_some_and(|g| g.tree.ids().len() == 4),
+                )),
+            )
             .relative()
             .size_full()
             .rounded(px(radius))
             // Keep the outer shadow independent of content clipping, including
             // when the content is an opaque WebView2 child window.
             .shadow(theme.page_shadow(split, focused))
+            .when(
+                split && (focused || self.pane_hover.as_deref() == Some(tab_id)),
+                |d| {
+                    let hot = self.pane_hover.as_deref() == Some(tab_id);
+                    let tint: Hsla = rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc }).into();
+                    d.child(div().absolute().inset(px(-2.)).rounded(px(radius + 2.)).bg(
+                        tint.opacity(if hot {
+                            0.95
+                        } else {
+                            0.55 * self.motion.selection()
+                        }),
+                    ))
+                },
+            )
             .child(
                 div()
                     .relative()

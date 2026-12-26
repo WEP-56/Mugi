@@ -20,7 +20,7 @@ use windows::Win32::{
         },
         SystemServices::MODIFIERKEYS_FLAGS,
     },
-    UI::Shell::CFSTR_INETURLW,
+    UI::Shell::{CFSTR_INETURLW, DragQueryFileW, HDROP},
 };
 use windows::core::{Ref, Result, implement};
 const MAX_UNITS: usize = 32768;
@@ -44,7 +44,12 @@ impl Drop for Medium {
 // Query one supported format at a time. Never interpret HTML or virtual
 // file streams, and do not fall back to a filename or link caption if the
 // source offered a file or a URL that failed validation.
-fn read_offer(data: &IDataObject) -> Option<String> {
+enum Offer {
+    Link(String),
+    File(String),
+}
+
+fn read_offer(data: &IDataObject) -> Option<Offer> {
     let url = unsafe { RegisterClipboardFormatW(CFSTR_INETURLW) } as u16;
     let moz = unsafe { RegisterClipboardFormatW(windows::core::w!("text/x-moz-url")) } as u16;
     let uri = unsafe { RegisterClipboardFormatW(windows::core::w!("text/uri-list")) } as u16;
@@ -55,9 +60,6 @@ fn read_offer(data: &IDataObject) -> Option<String> {
         if id == 0 || unsafe { data.QueryGetData(&fmt) } != S_OK {
             continue;
         }
-        if id == CF_HDROP.0 {
-            return None;
-        }
         let medium = Medium(unsafe { data.GetData(&fmt) }.ok()?);
         if medium.0.tymed != TYMED_HGLOBAL.0 as u32 {
             return None;
@@ -65,6 +67,22 @@ fn read_offer(data: &IDataObject) -> Option<String> {
         let handle = unsafe { medium.0.u.hGlobal };
         if handle.is_invalid() {
             return None;
+        }
+        if id == CF_HDROP.0 {
+            let drop = HDROP(handle.0);
+            if unsafe { DragQueryFileW(drop, u32::MAX, None) } != 1 {
+                return None;
+            }
+            let len = unsafe { DragQueryFileW(drop, 0, None) } as usize;
+            if !(1..MAX_UNITS).contains(&len) {
+                return None;
+            }
+            let mut buf = vec![0; len + 1];
+            if unsafe { DragQueryFileW(drop, 0, Some(&mut buf)) } as usize != len {
+                return None;
+            }
+            let path = String::from_utf16(&buf[..len]).ok()?;
+            return crate::commands::local_url(std::path::Path::new(&path)).map(Offer::File);
         }
 
         let bytes = unsafe { GlobalSize(handle) };
@@ -83,7 +101,7 @@ fn read_offer(data: &IDataObject) -> Option<String> {
             let _ = GlobalUnlock(handle);
             value
         }?;
-        return crate::drag::link(&value);
+        return crate::drag::link(&value).map(Offer::Link);
     }
     None
 }
@@ -110,7 +128,7 @@ struct Target {
     hwnd: HWND,
     layout: Rc<RefCell<Layout>>,
     tx: Sender<External>,
-    data: RefCell<Option<(String, String)>>,
+    data: RefCell<Option<(String, Offer)>>,
 }
 
 impl Target {
@@ -142,8 +160,21 @@ impl Target {
             } else {
                 return None;
             };
-            let event = if drop {
-                External::Commit(data.0.clone(), zone?, data.1.clone())
+            // A file always opens in a new tab. Never pass a local path to
+            // the link drop code (bookmarks, favorites or replacing a URL).
+            let event = if let Offer::File(url) = &data.1 {
+                if !drop {
+                    unsafe {
+                        *effect = operation;
+                    }
+                    return Some(());
+                }
+                External::File(data.0.clone(), url.clone())
+            } else if drop {
+                let Offer::Link(link) = &data.1 else {
+                    return None;
+                };
+                External::Commit(data.0.clone(), zone?, link.clone())
             } else {
                 self.tx.try_send(External::Over(data.0.clone(), pos)).ok()?;
                 // Keep tracking a valid link over the hidden edge and between rows,

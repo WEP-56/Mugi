@@ -1,3 +1,4 @@
+use crate::split::Edge;
 use crate::{CommandMode, MugiApp, workspace::Placement};
 use gpui::{
     AnyElement, Bounds, Context, Pixels, Point, Render, Window, canvas, div, point, prelude::*, px,
@@ -31,6 +32,8 @@ pub enum Zone {
     Tail,
     Split(String),
     SplitButton(String),
+    Member(String),
+    Pane(String, Edge, bool),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Landing {
@@ -43,6 +46,7 @@ pub struct Landing {
 pub enum External {
     Over(String, Point<Pixels>),
     Commit(String, Landing, String),
+    File(String, String),
     Leave,
 }
 #[derive(Default)]
@@ -80,7 +84,10 @@ impl Layout {
                 nearest = Some((r, z));
                 break;
             }
-            if matches!(z, Zone::Address | Zone::SplitButton(_)) {
+            if matches!(
+                z,
+                Zone::Address | Zone::SplitButton(_) | Zone::Pane(..) | Zone::Member(_)
+            ) {
                 continue;
             }
             if matches!(z, Zone::Favorite(_)) {
@@ -120,6 +127,41 @@ impl Layout {
                 split_row: None,
             });
         };
+        if let Zone::Pane(id, _, full) = zone {
+            let mut bounds = *row;
+            let x = f32::from(pos.x - row.left()) / f32::from(row.size.width);
+            let y = f32::from(pos.y - row.top()) / f32::from(row.size.height);
+            let edge = if *full || x.min(1. - x).min(y.min(1. - y)) >= 0.25 {
+                Edge::Center
+            } else if x.min(1. - x) < y.min(1. - y) {
+                if x < 0.5 { Edge::Left } else { Edge::Right }
+            } else if y < 0.5 {
+                Edge::Top
+            } else {
+                Edge::Bottom
+            };
+            match edge {
+                Edge::Left | Edge::Right => {
+                    bounds.size.width = bounds.size.width * 0.5;
+                    if edge == Edge::Right {
+                        bounds.origin.x += bounds.size.width;
+                    }
+                }
+                Edge::Top | Edge::Bottom => {
+                    bounds.size.height = bounds.size.height * 0.5;
+                    if edge == Edge::Bottom {
+                        bounds.origin.y += bounds.size.height;
+                    }
+                }
+                Edge::Center => {}
+            }
+            return Some(Landing {
+                zone: Zone::Pane(id.clone(), edge, *full),
+                bounds,
+                after: false,
+                split_row: None,
+            });
+        }
         let mut bounds = *row;
         let mut after = pos.y > row.origin.y + row.size.height * 0.5;
         let mut zone = zone.clone();
@@ -161,6 +203,7 @@ impl Layout {
 }
 #[derive(Clone)]
 pub struct Item {
+    pub whole: bool,
     pub space: String,
     pub id: String,
     pub title: String,
@@ -304,6 +347,14 @@ impl MugiApp {
             while let Ok(event) = rx.recv().await {
                 if weak
                     .update(cx, |this, cx| match event {
+                        External::File(space, url)
+                            if space == this.workspace.current
+                                && this.panel.is_none()
+                                && !this.in_setup() =>
+                        {
+                            this.drag.clear();
+                            this.go(&url, CommandMode::New, None, None, cx);
+                        }
                         External::Over(space, pos) if space == this.workspace.current => {
                             this.track_drag(pos, None, cx);
                         }
@@ -348,6 +399,7 @@ impl MugiApp {
     }
     pub fn drag_item(&self, id: &str, title: &str) -> Item {
         Item {
+            whole: false,
             space: self.workspace.current.clone(),
             id: id.into(),
             title: title.into(),
@@ -360,13 +412,55 @@ impl MugiApp {
     }
     pub fn landing_line(&self) -> Option<AnyElement> {
         let landing = self.drag.landing.as_ref()?;
-        if matches!(landing.zone, Zone::SplitButton(_)) {
+        let w = &self.workspace;
+        let full = |id: &str| {
+            w.layout()
+                .group(id)
+                .is_some_and(|g| g.tree.ids().len() == 4)
+        };
+        if matches!(&landing.zone, Zone::SplitButton(id) if !full(id)) {
             return None; // The button paints its own drop feedback.
         }
         let b = landing.bounds;
-        let split = matches!(landing.zone, Zone::Split(_));
+        let (label, pane) =
+            match &landing.zone {
+                Zone::Pane(id, edge, _) => {
+                    let swap = self.drag.item.as_ref().is_some_and(|i| {
+                        w.layout().group(&i.id).is_some_and(|g| g.tree.contains(id))
+                    });
+                    (
+                        if swap {
+                            "交换位置"
+                        } else if *edge == Edge::Center {
+                            if w.layout().group(id).is_some() {
+                                "替换此页"
+                            } else {
+                                "切换页面"
+                            }
+                        } else {
+                            "分屏打开"
+                        },
+                        true,
+                    )
+                }
+                Zone::Split(id) | Zone::Member(id) | Zone::SplitButton(id) => (
+                    if self.drag.item.as_ref().is_some_and(|i| {
+                        w.layout().group(&i.id).is_some_and(|g| g.tree.contains(id))
+                    }) {
+                        "交换"
+                    } else if full(id) {
+                        "替换"
+                    } else {
+                        "分屏打开"
+                    },
+                    false,
+                ),
+                _ => ("", false),
+            };
+        let split = !label.is_empty();
         let line = b.size.height <= px(3.) || b.size.width <= px(3.);
-        let color = gpui::hsla(0.61, 0.95, 0.67, 1.);
+        let theme = crate::theme::Theme::for_mode(w.theme);
+        let color: gpui::Hsla = rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc }).into();
         Some(
             div()
                 .absolute()
@@ -377,17 +471,23 @@ impl MugiApp {
                 .rounded_md()
                 .bg(color.opacity(if line { 1. } else { 0.23 }))
                 .when(!line, |d| d.border_1().border_color(color))
+                .when(pane, |d| d.child(self.overlay_marker(6., color)))
                 .when(split, |d| {
-                    d.flex().items_center().justify_end().pr_1().child(
-                        div()
-                            .rounded_md()
-                            .bg(rgb(0x315bc2))
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .text_color(rgb(0xffffff))
-                            .child("分屏打开"),
-                    )
+                    d.flex()
+                        .items_center()
+                        .when(pane, |d| d.justify_center())
+                        .when(!pane, |d| d.justify_end())
+                        .pr_1()
+                        .child(
+                            div()
+                                .rounded_md()
+                                .bg(rgb(0x315bc2))
+                                .px_2()
+                                .py_1()
+                                .text_xs()
+                                .text_color(rgb(0xffffff))
+                                .child(label),
+                        )
                 })
                 .into_any_element(),
         )
@@ -398,6 +498,27 @@ impl MugiApp {
         }
         let id = &item.id;
         let w = &self.workspace;
+        if item.whole {
+            return matches!(
+                zone,
+                Zone::Tail | Zone::Folder(_) | Zone::List(_) | Zone::Tab(_)
+            );
+        }
+        if let Zone::Pane(dest, ..)
+        | Zone::Member(dest)
+        | Zone::Split(dest)
+        | Zone::SplitButton(dest) = zone
+        {
+            if id == dest || w.layout().group(id).is_some_and(|g| !g.tree.contains(dest)) {
+                return false;
+            }
+            if !(item.url.is_some()
+                || w.tabs.contains_key(id)
+                || w.find_bookmark_link(id).is_some())
+            {
+                return false;
+            }
+        }
         if let Zone::SplitButton(active) = zone {
             return w.layout().active == *active
                 && id != active
@@ -543,7 +664,20 @@ impl MugiApp {
                 cx.notify();
             }
         }
-        let next = target.map(|l| self.drag.split(l));
+        let next = target
+            .map(|l| {
+                if self.drag.item.as_ref().is_some_and(|i| i.whole) {
+                    l
+                } else {
+                    self.drag.split(l)
+                }
+            })
+            .filter(|l| {
+                self.drag
+                    .item
+                    .as_ref()
+                    .is_none_or(|i| self.accepts(i, &l.zone))
+            });
         if next != self.drag.landing {
             self.drag.landing = next;
             cx.notify();
@@ -556,7 +690,13 @@ impl MugiApp {
         target: Option<Landing>,
         cx: &mut Context<Self>,
     ) {
-        let landing = target.map(|l| self.drag.split(l));
+        let landing = target.map(|l| {
+            if item.is_some_and(|i| i.whole) {
+                l
+            } else {
+                self.drag.split(l)
+            }
+        });
         self.drag.clear();
         cx.notify();
         let Some(landing) = landing else { return };
@@ -587,6 +727,10 @@ impl MugiApp {
             .or_else(|| tab.map(|t| t.url().to_string()))
             .or_else(|| bookmark.as_ref().map(|b| b.url.clone()));
         let title = item.map(|i| i.title.clone()).unwrap_or_default();
+        let edge = match &landing.zone {
+            Zone::Pane(_, e, _) => *e,
+            _ => Edge::Right,
+        };
         let from_button = matches!(landing.zone, Zone::SplitButton(_));
         let after = usize::from(landing.after);
         match landing.zone {
@@ -595,18 +739,15 @@ impl MugiApp {
                     self.go(&url, CommandMode::Address, None, None, cx);
                 }
             }
-            Zone::Split(dest) | Zone::SplitButton(dest) => {
+            Zone::Pane(dest, ..)
+            | Zone::Member(dest)
+            | Zone::Split(dest)
+            | Zone::SplitButton(dest) => {
                 let space = self.workspace.layout();
                 if !self.workspace.tabs.contains_key(&dest) || (from_button && space.active != dest)
                 {
                     return;
                 }
-                // open_tab activates the new page, so capture the anchor side first.
-                let keep_right = from_button
-                    && space
-                        .split
-                        .as_ref()
-                        .is_some_and(|(_, right)| *right == dest);
                 let second = if tab.is_some() {
                     id.to_owned()
                 } else if let Some(url) = url {
@@ -616,14 +757,17 @@ impl MugiApp {
                 } else {
                     return;
                 };
-                self.workspace.layout_mut().split = Some(if keep_right {
-                    (second.clone(), dest.clone())
+                let layout = self.workspace.layout_mut();
+                if let Some(g) = layout
+                    .groups
+                    .iter_mut()
+                    .find(|g| g.tree.contains(&dest) && g.tree.contains(&second))
+                {
+                    g.swap(&dest, &second);
                 } else {
-                    (dest.clone(), second.clone())
-                });
-                self.workspace.activate(&dest, false);
-                self.workspace.activate(&second, false);
-                self.peek = false;
+                    layout.join(&dest, &second, edge);
+                }
+                self.select_tab(&second, false, cx);
             }
             Zone::Bookmarks(_)
             | Zone::BookmarkFolder(_)
@@ -685,7 +829,14 @@ impl MugiApp {
                     space_id: None,
                 };
                 if tab.is_some() || self.workspace.folders.contains_key(id) {
-                    self.workspace.move_item(id, placement);
+                    if item.is_some_and(|i| i.whole) {
+                        self.workspace.move_group(id, placement);
+                    } else {
+                        if self.workspace.layout().group(id).is_some() {
+                            self.workspace.layout_mut().prune(|member| member != id);
+                        }
+                        self.workspace.move_item(id, placement);
+                    }
                 } else if let Some(url) = url {
                     let new_id = self.workspace.open_tab(url.clone(), "today", false, None);
                     self.shell_gets.insert(new_id.clone(), url);
@@ -796,6 +947,29 @@ mod tests {
         assert_eq!(target(135.).zone, Zone::List("today".into()));
         assert_eq!(target(310.).zone, Zone::Tail);
         assert!(layout.target(point(px(225.), px(300.))).is_none());
+    }
+    #[test]
+    fn split_pane_hotspots_and_full_replacement() {
+        let mut l = Layout::default();
+        l.rows.push((
+            rect(100., 10., 400., 200.),
+            Zone::Pane("a".into(), Edge::Center, false),
+        ));
+        for (x, y, e) in [
+            (120., 100., Edge::Left),
+            (470., 100., Edge::Right),
+            (300., 13., Edge::Top),
+            (300., 201., Edge::Bottom),
+            (350., 100., Edge::Center),
+        ] {
+            let hit = l.target(point(px(x), px(y))).unwrap();
+            assert_eq!(hit.zone, Zone::Pane("a".into(), e, false));
+            assert!(hit.bounds.contains(&point(px(x), px(y))));
+        }
+        l.rows[0].1 = Zone::Pane("a".into(), Edge::Center, true);
+        let hit = l.target(point(px(101.), px(60.))).unwrap();
+        assert_eq!(hit.zone, Zone::Pane("a".into(), Edge::Center, true));
+        assert_eq!(hit.bounds, l.rows[0].0);
     }
     #[test]
     fn split_button_is_immediate_and_does_not_capture_sidebar_gaps() {

@@ -148,6 +148,61 @@ pub fn start(app: &mut App, launches: async_channel::Receiver<String>) {
 }
 
 impl MugiApp {
+    pub fn delete_space(&mut self, cx: &mut Context<Self>) {
+        if self.private.is_some() || self.workspace.spaces.len() < 2 {
+            return;
+        }
+        if self.writer_missing(cx) || self.save_failed {
+            self.show_notice("无法保存空间列表，请稍后再试", None, cx);
+            return;
+        }
+        let space = self.workspace.current.clone();
+        let peers = self.normal_peers(cx);
+        for app in std::iter::once(&*self).chain(peers.iter().map(|p| p.read(cx))) {
+            if app.activity.choosing.as_ref() == Some(&space)
+                || app
+                    .workspace
+                    .data
+                    .get(&space)
+                    .is_some_and(|d| d.downloads.iter().any(|d| d.active()))
+            {
+                self.show_notice("请先完成或取消此空间的下载", None, cx);
+                return;
+            }
+            if app.extensions.busy.is_some() || app.clearing_data(&space) {
+                self.show_notice("正在处理空间数据，请稍后再试", None, cx);
+                return;
+            }
+        }
+        self.release_space(&space, cx);
+        self.workspace.remove_current_space();
+        for peer in peers {
+            peer.update(cx, |app, cx| {
+                app.release_space(&space, cx);
+                app.workspace.sync_shared(&self.workspace);
+                cx.notify();
+            });
+        }
+        self.save_session(cx);
+    }
+    fn release_space(&mut self, space: &str, cx: &mut Context<Self>) {
+        if self.workspace.current == space {
+            self.close_panel(cx);
+            self.clear_password_clipboard();
+        }
+        if let Some(data) = self.workspace.data.get(space) {
+            for d in &data.downloads {
+                self.activity.transfers.remove(&d.id);
+            }
+        }
+        self.live.retain(|_, page| {
+            if page.space != space {
+                return true;
+            }
+            let _ = page.host.close();
+            false
+        });
+    }
     pub fn new_window(&mut self, private: bool, cx: &mut Context<Self>) {
         self.close_panel(cx);
         let dir = if private {
@@ -233,7 +288,6 @@ impl MugiApp {
         };
         if !first || workspace.preferences.start_empty {
             workspace.layout_mut().active.clear();
-            workspace.layout_mut().split = None;
         }
         Self::sync_display(&workspace, cx);
         (store, workspace, extensions::Manager::new())
@@ -312,6 +366,12 @@ impl MugiApp {
         for peer in self.normal_peers(cx) {
             peer.update(cx, |other, cx| {
                 let theme_changed = other.workspace.theme != self.workspace.theme;
+                let zoom_changed = other.workspace.data.iter().any(|(id, data)| {
+                    self.workspace
+                        .data
+                        .get(id)
+                        .is_some_and(|s| s.site_zoom != data.site_zoom)
+                });
                 let refresh = other.workspace.sync_shared(&self.workspace);
                 let extensions = other.extensions.sync_shared(&self.extensions);
                 if refresh || extensions {
@@ -319,6 +379,9 @@ impl MugiApp {
                         other.sync_input_themes(cx);
                     }
                     other.sync_web_colors();
+                    if zoom_changed {
+                        other.sync_zoom();
+                    }
                     cx.notify();
                 }
             });
@@ -404,7 +467,11 @@ impl MugiApp {
         let Some(source) = self.native_window else {
             return;
         };
-        if item.url.is_some() || item.space != self.workspace.current || self.closing {
+        if item.whole
+            || item.url.is_some()
+            || item.space != self.workspace.current
+            || self.closing.is_some()
+        {
             return;
         }
         let bookmark = self.workspace.find_bookmark_link(&item.id);
@@ -437,7 +504,10 @@ impl MugiApp {
             };
             cx.defer(move |cx| {
                 let _ = handle.update(cx, |dest, window, cx| {
-                    if dest.closing || dest.in_setup() || dest.activity.fullscreen.active() {
+                    if dest.closing.is_some()
+                        || dest.in_setup()
+                        || dest.activity.fullscreen.active()
+                    {
                         return;
                     }
                     dest.close_panel(cx);
@@ -468,7 +538,9 @@ impl MugiApp {
             let result = handle.and_then(|h| {
                 h.update(cx, |dest, w, cx| -> Result<()> {
                     anyhow::ensure!(
-                        !dest.closing && !dest.in_setup() && !dest.activity.fullscreen.active(),
+                        dest.closing.is_none()
+                            && !dest.in_setup()
+                            && !dest.activity.fullscreen.active(),
                         "目标窗口暂时无法接收标签"
                     );
                     let parent = hwnd(w)?;
@@ -479,7 +551,7 @@ impl MugiApp {
                             "普通窗口和无痕窗口之间不能移动标签"
                         );
                         anyhow::ensure!(
-                            !src.closing
+                            src.closing.is_none()
                                 && src.workspace.current == item.space
                                 && src.workspace.can_transfer(&id, &dest.workspace),
                             "标签或空间已改变"

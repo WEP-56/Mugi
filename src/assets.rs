@@ -99,6 +99,7 @@ const ASSET_PATHS: &[&str] = &[
     "icons/ui/win-min.svg",
     "icons/ui/win-restore.svg",
     "icons/ui/x.svg",
+    "icons/ui/zoom-in.svg",
     // Photos
     "photos/books.webp",
     "photos/court.webp",
@@ -244,6 +245,7 @@ impl AssetSource for MugiAssets {
                 Some(include_bytes!("../assets/icons/ui/win-restore.svg"))
             }
             "icons/ui/x.svg" => Some(include_bytes!("../assets/icons/ui/x.svg")),
+            "icons/ui/zoom-in.svg" => Some(include_bytes!("../assets/icons/ui/zoom-in.svg")),
             // Photos
             "photos/books.webp" => Some(include_bytes!("../assets/photos/books.webp")),
             "photos/court.webp" => Some(include_bytes!("../assets/photos/court.webp")),

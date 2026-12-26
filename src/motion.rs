@@ -79,6 +79,8 @@ pub struct Motion {
     toast_seq: Option<u64>,
     active: String,
     selection: Fade,
+    shape: Option<crate::split::Tree>,
+    composition: Fade,
     refresh: Fade,
     folders: std::collections::HashMap<String, Fade>,
     caption_visible: bool,
@@ -140,6 +142,9 @@ impl Motion {
     }
     pub fn toast(&self) -> f32 {
         self.toast.value
+    }
+    pub fn composition(&self) -> f32 {
+        self.composition.value
     }
     pub fn selection(&self) -> f32 {
         self.selection.value
@@ -300,6 +305,12 @@ impl MugiApp {
             motion.space.snap(false);
         }
         moving |= motion.space.step(true, now, 175., instant);
+        let shape = self.workspace.layout().current_group().map(|g| &g.tree);
+        if shape != motion.shape.as_ref() {
+            motion.shape = shape.cloned();
+            motion.composition.snap(false);
+        }
+        moving |= motion.composition.step(true, now, 160., instant);
         let active = &self.workspace.layout().active;
         if *active != motion.active {
             motion.active.clone_from(active);

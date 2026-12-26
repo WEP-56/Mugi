@@ -17,11 +17,29 @@ pub struct Page {
     pub favicon: Option<(String, std::sync::Arc<gpui::Image>)>,
     pub generation: u64,
     pub idle: crate::performance::Idle,
+    opener: Option<String>,
+    incoming: Option<crate::webview::NewWindow>,
     events: async_channel::Receiver<Event>,
     listener: Option<gpui::Task<()>>,
 }
 
 pub type Markers = Rc<RefCell<Vec<(Bounds<Pixels>, f32, [u8; 3])>>>;
+
+// Match the steps used by Chromium's keyboard and wheel controls.
+fn next_zoom(current: u16, step: i8) -> u16 {
+    const LEVELS: [u16; 17] = [
+        25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500,
+    ];
+    match step {
+        0 => 100,
+        1.. => LEVELS.into_iter().find(|&n| n > current).unwrap_or(500),
+        _ => LEVELS
+            .into_iter()
+            .rev()
+            .find(|&n| n < current)
+            .unwrap_or(25),
+    }
+}
 
 // OpenArc c62d694b, Desktop/openarc-shell/src/platform.rs, MIT (docs/LICENSE-OpenArc.txt).
 // Round the original popup before clipping each row against a pane so the
@@ -105,9 +123,11 @@ fn holes(
 impl MugiApp {
     // Measure all GPUI overlays before any web surface paints (OpenArc over_pages).
     pub fn overlay_marker(&self, radius: f32, color: gpui::Hsla) -> AnyElement {
+        Self::mark_overlay(self.markers.clone(), radius, color)
+    }
+    pub(crate) fn mark_overlay(markers: Markers, radius: f32, color: gpui::Hsla) -> AnyElement {
         let c = color.to_rgb();
         let rgb = [c.r, c.g, c.b].map(|v| (v * 255.).round() as u8);
-        let markers = self.markers.clone();
         canvas(
             move |bounds, _, _| markers.borrow_mut().push((bounds, radius, rgb)),
             |_, _, _, _| {},
@@ -144,14 +164,19 @@ impl MugiApp {
         batch: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.closing {
+        if self.closing.is_some() {
             return;
         }
-        self.closing = true;
+        self.closing = Some(String::new());
         self.panel = None;
         let space = self.workspace.current.clone();
         let snapshot = batch.then(|| self.workspace.clone());
         let count = ids.len();
+        let whole = ids
+            .first()
+            .and_then(|id| self.workspace.layout().group(id))
+            .filter(|g| archive && g.tree.ids() == ids)
+            .cloned();
         cx.spawn(async move |weak, cx| {
             let mut closed = 0;
             while let Some(id) = ids.pop() {
@@ -167,6 +192,7 @@ impl MugiApp {
                         return Ok(None);
                     };
                     let generation = page.generation;
+                    app.closing = Some(id.clone());
                     let reveal = page.host.event_sender();
                     let request = crate::closing::CloseRequest::new(view, move || {
                         if let Some(tx) = &reveal {
@@ -221,7 +247,12 @@ impl MugiApp {
                 closed += 1;
             }
             let _ = weak.update(cx, |app, cx| {
-                app.closing = false;
+                if closed == count
+                    && let Some(g) = whole
+                {
+                    app.workspace.finish_group_close(&space, g);
+                }
+                app.closing = None;
                 if app.workspace.current == space {
                     if closed < count {
                         app.show_notice("已保留未关闭的标签页", None, cx);
@@ -247,8 +278,55 @@ impl MugiApp {
         }
     }
 
+    pub fn adjust_zoom(&mut self, step: i8, cx: &mut Context<Self>) {
+        let id = self.workspace.layout().active.clone();
+        let Some(host) = self.active_host() else {
+            return;
+        };
+        let Some(current) = host.zoom_percent() else {
+            return;
+        };
+        let percent = next_zoom(current, step);
+        if host.set_zoom(percent as f64 / 100.).is_ok() {
+            // Setting ZoomFactor from the host need not produce ZoomFactorChanged.
+            self.record_zoom(&id);
+            cx.notify();
+        }
+    }
+
+    fn record_zoom(&mut self, id: &str) {
+        if let Some(page) = self.live.get(id)
+            && let Some(percent) = page.host.zoom_percent()
+            && let Ok((url, _)) = page.host.address_title()
+            && let Some(space) = self.workspace.data.get_mut(&page.space)
+            && space.remember_zoom(&url, percent)
+        {
+            self.sync_zoom();
+        }
+    }
+
+    pub fn sync_zoom(&self) {
+        for (id, page) in &self.live {
+            if !page.loading
+                && !page.failed
+                && !page.idle.suspended
+                && let Some(data) = self.workspace.data.get(&page.space)
+                && let Some(tab) = data.tabs.get(id)
+                && crate::sites::web_host(tab.url()).is_some()
+            {
+                let _ = page.host.set_zoom(data.zoom_for(tab.url()));
+            }
+        }
+    }
+
     pub fn prepare_pages(&mut self) {
         self.markers.borrow_mut().clear();
+        self.restored.retain(|id, _| {
+            self.workspace
+                .data
+                .values()
+                .any(|s| s.tabs.contains_key(id))
+        });
         self.shell_gets.retain(|id, url| {
             self.workspace
                 .data
@@ -292,9 +370,8 @@ impl MugiApp {
                 && (&space.active == id
                     || !self.activity.fullscreen.active()
                         && space
-                            .split
-                            .as_ref()
-                            .is_some_and(|(a, b)| a == id || b == id));
+                            .current_group()
+                            .is_some_and(|g| !g.solo && g.tree.contains(id)));
             if p.idle.suspended
                 && self.workspace.data[&p.space].tabs[id]
                     .suspended_at
@@ -314,16 +391,26 @@ impl MugiApp {
         &mut self,
         id: String,
         url: &str,
+        popup: Option<(String, crate::webview::NewWindow)>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> anyhow::Result<()> {
         let space = self.workspace.current.clone();
         let parent = hwnd(window)?;
-        let env = self
-            .live
-            .values()
-            .filter(|p| p.space == space && !p.failed)
-            .find_map(|p| p.host.environment());
+        let env = if let Some((source, _)) = &popup {
+            Some(
+                self.live
+                    .get(source)
+                    .filter(|p| p.space == space && !p.failed)
+                    .and_then(|p| p.host.environment())
+                    .ok_or_else(|| anyhow::anyhow!("opener unavailable"))?,
+            )
+        } else {
+            self.live
+                .values()
+                .filter(|p| p.space == space && !p.failed)
+                .find_map(|p| p.host.environment())
+        };
         let host = if let Some(env) = env {
             WebViewHost::with_environment(parent, env, url, self.workspace.is_private())?
         } else if let Some(dir) = &self.private {
@@ -337,6 +424,7 @@ impl MugiApp {
             )?
         };
         host.set_web_passwords(!self.workspace.disable_web_passwords);
+        let _ = host.set_zoom(self.workspace.zoom_for(url));
         host.set_colors(self.workspace.web_colors(&self.workspace, url));
         if self.shell_gets.remove(&id).as_deref() == Some(url) {
             host.arm_get(url);
@@ -345,6 +433,7 @@ impl MugiApp {
             host.set_muted(true)?;
         }
         let events = host.subscribe();
+        let (opener, incoming) = popup.unzip();
 
         self.live.insert(
             id.clone(),
@@ -360,6 +449,8 @@ impl MugiApp {
                 failed: false,
                 generation: 0,
                 idle: Default::default(),
+                opener,
+                incoming,
                 events,
                 listener: None,
             },
@@ -401,10 +492,11 @@ impl MugiApp {
                                 eprintln!("[mugi-web] retry uncommitted GET");
                             }
                             Event::Failed | Event::ProcessLost(_) => {
+                                page.incoming.take();
                                 page.failed = true;
                                 let _ = page.host.set_visible(false);
                             }
-                            Event::Download(op, path) => {
+                            Event::Download(pending) => {
                                 let space = page.space.clone();
                                 let source = page.host.address_title().ok().map(|pair| pair.0);
                                 let blank = source
@@ -433,7 +525,20 @@ impl MugiApp {
                                     }
                                     None
                                 };
-                                this.track_download(space, op, path, owner, cx);
+                                this.begin_download(space, pending, owner, active && window.is_window_active(), cx);
+                            }
+                            Event::Ready if page.incoming.is_some() => {
+                                let request = page.incoming.take().unwrap();
+                                let host = page.host.clone();
+                                let space = page.space.clone();
+                                if this.workspace.data.get(&space).and_then(|d| d.tabs.get(&id))
+                                    .is_some_and(|t| t.url() != request.url) {
+                                    host.start_pending();
+                                } else if let Err(e) = host.accept_window(request) {
+                                    eprintln!("[mugi-web] attach new window: {e}");
+                                    page.failed = true;
+                                    let _ = host.set_visible(false);
+                                }
                             }
                             Event::Ready if this.private.is_some() => page.host.start_pending(),
                             Event::Ready => {
@@ -477,6 +582,9 @@ impl MugiApp {
                             Event::Loading(loading) => {
                                 page.loading = loading;
                                 if loading {
+                                    if matches!(&this.panel,Some(crate::Panel::SiteInfo(info)) if info.tab == id) {
+                                        this.panel=None;
+                                    }
                                     page.wake();
                                     if let Some(tab) = this
                                         .workspace
@@ -496,23 +604,33 @@ impl MugiApp {
                                     this.extension_changed(p, space, cx);
                                 }
                             }
-                            Event::Visited(url, title) if this.private.is_none() => {
+                            Event::Zoom if active && !page.loading => this.record_zoom(&id),
+                            Event::Visited(url, title) => {
+                                if let Some(data)=this.workspace.data.get(&page.space){
+                                    let _=page.host.set_zoom(data.zoom_for(&url));
+                                }
+                                if this.private.is_some(){return;}
                                 this.extensions.run_scripts(&page.host, &url);
                                 if crate::extensions::options_product(&url).is_some() {
                                     let _ = page
                                         .host
                                         .execute_script(include_str!("extensions/watch.js"));
                                 }
-                                if let Some(space) = this.workspace.data.get_mut(&page.space) {
+                                if this.restored.remove(&id).as_deref() != Some(&url)
+                                    && let Some(space) = this.workspace.data.get_mut(&page.space) {
                                     space.record_visit(url, title);
                                 }
                             }
                             Event::Changed => {
                                 if let Ok((url, title)) = page.host.address_title() {
                                     if let Some(data) = this.workspace.data.get(&page.space) {
+                                        if page.loading {
+                                            let _ = page.host.set_zoom(data.zoom_for(&url));
+                                        }
                                         page.host.set_colors(this.workspace.web_colors(data, &url));
                                     }
-                                    if url.starts_with("http://")
+                                    if url.starts_with("file://")
+                                        || url.starts_with("http://")
                                         || url.starts_with("https://")
                                         || crate::extensions::options_product(&url).is_some()
                                     {
@@ -540,10 +658,30 @@ impl MugiApp {
                                 }
                                 this.activate_pane(&id, cx);
                             }
-                            Event::New(url) if active => {
-                                this.workspace.open_tab(url, "today", false, None);
+                            Event::Window(request) if active => {
+                                let url = request.url.clone();
+                                let child = this.workspace.open_tab(url.clone(), "today", false, None);
+                                if let Err(e) = this.create_page(child.clone(), &url, Some((id.clone(), request)), window, cx) {
+                                    eprintln!("[mugi-web] new window: {e}");
+                                    this.workspace.discard_attachment_tab(&child);
+                                    this.workspace.activate(&id, false);
+                                    this.show_notice("无法打开新页面", None, cx);
+                                }
                                 this.panel = None;
                                 this.peek = false;
+                            }
+                            Event::WindowClosed if page.opener.is_some() && this.closing.as_deref() != Some(id.as_str()) => {
+                                let opener = page.opener.clone().unwrap();
+                                let space = page.space.clone();
+                                if !this.workspace.data.contains_key(&space) { return; }
+                                let current = std::mem::replace(&mut this.workspace.current, space);
+                                let restore = this.workspace.layout().active == id;
+                                this.workspace.close_script_window(&id);
+                                if restore && this.workspace.tabs.get(&opener).is_some_and(|t| !t.sleeping) {
+                                    this.workspace.activate(&opener, false);
+                                }
+                                this.workspace.current = current;
+                                if let Some(page) = this.live.remove(&id) { let _ = page.host.close(); }
                             }
                             Event::Key(key) if active => match key {
                                 0x4e | 0x14e => this.new_window(key == 0x14e, cx),
@@ -556,18 +694,29 @@ impl MugiApp {
                                 0x52 => this.refresh_active(cx),
                                 0x44 => this.toggle_pin(&id, cx),
                                 0x142 => this.toggle_toolbar_mode(cx),
-                                0x53 => this.toggle_sidebar(cx),
+                                0x153 => this.toggle_sidebar(cx),
+                                0x48 => this.open_history(window, cx),
+                                0x148 => this.open_archive(window, cx),
+                                0x12e => this.open_clear_data(window, cx),
+                                0x4b => this.open_command(CommandMode::New, None, window, cx),
+                                0x4f => this.open_file(cx),
+                                0x53 if this.workspace.layout().active==id => this.page_command(crate::commands::PageCommand::Save,cx),
+                                0x143 => this.on_copy_current(&crate::CopyCurrentUrl, window, cx),
+                                0x14c => this.toggle_theme(cx),
+                                0x1bb => this.toggle_split_view(window, cx),
+                                0x246 => this.on_open_app_menu(&crate::OpenAppMenu, window, cx),
+                                0x31..=0x39 => this.switch_tab_index((key-0x31) as usize, cx),
+                                0x231..=0x239 => this.switch_space_index((key-0x231) as usize, cx),
+                                0x475=>this.jump_pane(None,cx),
+                                0x425=>this.jump_pane(Some(crate::split::Edge::Left),cx),
+                                0x426=>this.jump_pane(Some(crate::split::Edge::Top),cx),
+                                0x427=>this.jump_pane(Some(crate::split::Edge::Right),cx),
+                                0x428=>this.jump_pane(Some(crate::split::Edge::Bottom),cx),
+                                0x325 => this.cycle_space(-1, cx),
+                                0x327 => this.cycle_space(1, cx),
                                 0x154 => this.restore_tab(None, cx),
                                 0x109 => this.cycle_tab(-1, cx),
-                                0xbb | 0x6b => {
-                                    let _ = page.host.zoom_step(1);
-                                }
-                                0xbd | 0x6d => {
-                                    let _ = page.host.zoom_step(-1);
-                                }
-                                0x30 => {
-                                    let _ = page.host.zoom_step(0);
-                                }
+                                0x30 => this.adjust_zoom(0, cx),
                                 0x144 => {
                                     let _ = page.host.focus_parent();
                                     this.bookmark_current_tab(window, cx);
@@ -596,7 +745,7 @@ impl MugiApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if !self.live.contains_key(id) && !self.startup_errors.contains(id) {
-            if let Err(error) = self.create_page(id.to_owned(), url, window, cx) {
+            if let Err(error) = self.create_page(id.to_owned(), url, None, window, cx) {
                 self.startup_errors.insert(id.to_owned());
                 eprintln!("[mugi-web] startup failed: {error:#}");
             }
@@ -702,6 +851,27 @@ impl MugiApp {
 mod tests {
     use super::*;
     use gpui::{point, px, size};
+    #[test]
+    fn zoom_stays_with_host_in_one_space_and_reset_removes_it() {
+        use crate::workspace::SpaceData;
+        assert_eq!(next_zoom(110, 1), 125);
+        assert_eq!(next_zoom(125, -1), 110);
+        assert_eq!(next_zoom(25, -1), 25);
+        assert_eq!(next_zoom(500, 1), 500);
+        let original = serde_json::to_value(SpaceData::default()).unwrap();
+        assert!(original.get("site_zoom").is_none());
+        let mut a: SpaceData = serde_json::from_value(original).unwrap();
+        let url = "https://example.org/doc";
+        assert!(a.remember_zoom(url, 125));
+        assert!(!a.remember_zoom(url, 125));
+        assert!(!a.remember_zoom("file:///C:/test.pdf", 125));
+        assert!(!a.remember_zoom(url, 0));
+        assert_eq!(a.zoom_for("http://EXAMPLE.org:8080/other"), 1.25);
+        assert_eq!(a.zoom_for("https://foo.example.org"), 1.);
+        assert_eq!(SpaceData::default().zoom_for(url), 1.);
+        assert!(a.remember_zoom(url, next_zoom(125, 0)));
+        assert!(a.site_zoom.is_empty());
+    }
     #[test]
     fn split_clips_are_relative_to_each_controller() {
         let rect = |x, w| Bounds::new(point(px(x), px(10.)), size(px(w), px(100.)));

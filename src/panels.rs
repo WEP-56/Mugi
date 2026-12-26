@@ -143,6 +143,8 @@ impl MugiApp {
                 Panel::Settings => self.settings_popup(theme, window, cx),
                 Panel::Find => self.render_find_panel(theme, m, cx),
                 Panel::Archive => self.render_archive_panel(theme, m, cx),
+                Panel::History => self.history_panel(theme, m, cx),
+                Panel::SiteInfo(info) => self.site_info_panel(info, theme, m, cx),
                 Panel::SpaceEditor { id } => self.render_space_editor(id.as_deref(), theme, m, cx),
                 Panel::Shortcuts => self.render_shortcuts_dialog(theme, m, cx),
                 Panel::DeleteSpace => self.render_confirm_dialog(true, theme, m, cx),
@@ -288,6 +290,53 @@ impl MugiApp {
         layers
     }
 
+    fn zoom_row(&self, percent: u16, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let control = |id: &'static str, step: i8, disabled: bool| {
+            tool_button(
+                id,
+                28.,
+                6.,
+                theme.ink,
+                theme.ink,
+                theme.frame,
+                false,
+                disabled,
+            )
+            .when(!disabled, |d| {
+                d.on_click(cx.listener(move |app, _: &ClickEvent, _, cx| {
+                    app.adjust_zoom(step, cx);
+                }))
+            })
+        };
+        div()
+            .w_full()
+            .h(px(36.))
+            .flex_none()
+            .pl(px(11.))
+            .pr(px(5.))
+            .flex()
+            .items_center()
+            .text_size(px(13.5))
+            .child(ui_icon("icons/ui/zoom-in.svg", 16., theme.ink))
+            .child(div().ml(px(11.)).flex_1().child("缩放"))
+            .child(control("site-zoom-out", -1, percent <= 25).child(ui_icon(
+                "icons/ui/minus.svg",
+                16.,
+                theme.ink,
+            )))
+            .child(
+                control("site-zoom-reset", 0, false)
+                    .w(px(52.))
+                    .child(format!("{percent}%")),
+            )
+            .child(control("site-zoom-in", 1, percent >= 500).child(ui_icon(
+                "icons/ui/plus.svg",
+                16.,
+                theme.ink,
+            )))
+            .into_any_element()
+    }
+
     fn render_action_menu(
         &self,
         kind: MenuKind,
@@ -311,7 +360,16 @@ impl MugiApp {
         } else {
             (m.height - 20.).max(120.)
         };
-        let est_h = (actions.len() as f32 * 36. + 12.).min(max_h);
+        let zoom = if kind == MenuKind::Site
+            && target_id == Some(self.workspace.layout().active.as_str())
+        {
+            self.active_host().and_then(|host| host.zoom_percent())
+        } else {
+            None
+        };
+        let row_count =
+            actions.len() + usize::from(zoom.is_some()) + usize::from(kind == MenuKind::Split);
+        let est_h = (row_count as f32 * 36. + 12.).min(max_h);
         let left = f32::from(point.x).clamp(10.0, (m.width - menu_w - 10.0).max(10.0));
         let top = if picker {
             (m.height - est_h - 56.).max(10.)
@@ -341,7 +399,58 @@ impl MugiApp {
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
-        let mut rows = Vec::with_capacity(actions.len());
+        let mut rows = Vec::with_capacity(row_count);
+        if kind == MenuKind::Split
+            && let Some(g) = self.workspace.layout().current_group()
+        {
+            let ids = g.tree.ids();
+            let kinds = match ids.len() {
+                2 => 2,
+                3 => 4,
+                _ => 5,
+            };
+            let mut strip = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(36.))
+                .gap(px(4.));
+            for k in 0..kinds {
+                let mut tree = crate::split::Tree::template(&ids, k);
+                let selected = tree.same_layout(&g.tree);
+                if selected {
+                    tree = g.tree.clone();
+                    tree.equalize();
+                }
+                let before = g.tree.clone();
+                let icon = crate::toolbar::layout_icon(&tree, 24., ink);
+                let hover = theme.hover;
+                strip = strip.child(
+                    div()
+                        .id(("split-template", k as usize))
+                        .flex_1()
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_md()
+                        .cursor_pointer()
+                        .when(selected, |d| d.bg(hover))
+                        .hover(move |s| s.bg(hover))
+                        .child(icon)
+                        .on_click(cx.listener(move |a, _, _, cx| {
+                            if let Some(g) = a.workspace.layout_mut().current_mut()
+                                && g.tree == before
+                            {
+                                g.tree = tree.clone();
+                                g.solo = false;
+                            }
+                            a.close_panel(cx);
+                        })),
+                );
+            }
+            rows.push(strip.into_any_element());
+        }
         for (idx, item) in actions.into_iter().enumerate() {
             let space = if picker {
                 self.workspace.spaces.get(idx)
@@ -397,8 +506,12 @@ impl MugiApp {
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                         this.close_panel(cx);
                         run(this, window, cx);
-                    })),
+                    }))
+                    .into_any_element(),
             );
+        }
+        if let Some(percent) = zoom {
+            rows.push(self.zoom_row(percent, theme, cx));
         }
 
         if picker || est_h >= max_h {
@@ -437,7 +550,7 @@ impl MugiApp {
             self.sidebar_open
         };
         let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
-        let split_on = space.split.is_some();
+        let split_on = space.current_group().is_some();
 
         let private = self.workspace.is_private();
         let new_tab = || {
@@ -500,42 +613,48 @@ impl MugiApp {
                 },
                 |this, _w, cx| this.toggle_sidebar(cx),
             )
-            .key("Ctrl S")
+            .key("Ctrl Shift S")
         };
-        let archive_item = || {
-            MenuAction::ui(
-                "icons/ui/archive.svg",
-                "已归档的标签页",
-                |this, w, cx| {
-                    this.open_archive(w, cx);
-                },
-            )
+        let history_item = || {
+            MenuAction::ui("icons/ui/rotate-ccw.svg", "浏览历史", |a, w, cx| {
+                a.open_history(w, cx)
+            })
             .key("Ctrl H")
         };
         let split_item = |tab_id: Option<String>| {
-            let active_id = active.map(|t| t.id.clone());
-            MenuAction::ui(
-                "icons/ui/columns-2.svg",
-                if split_on {
-                    "退出分屏"
-                } else {
-                    "分屏浏览"
-                },
-                move |this, w, cx| {
-                    if this.workspace.layout().split.is_none() {
-                        if let (Some(tid), Some(aid)) = (tab_id.as_deref(), active_id.as_deref()) {
-                            if tid != aid {
-                                this.select_tab(tid, true, cx);
-                                return;
-                            }
-                        }
+            let target = tab_id.as_deref().unwrap_or(&space.active);
+            let grouped = space.group(target).is_some();
+            let add = target != space.active && !grouped;
+            let full = space
+                .current_group()
+                .is_some_and(|g| g.tree.ids().len() == 4);
+            let label = if grouped {
+                "管理分屏"
+            } else if add && full {
+                "替换当前分屏页面"
+            } else if add && split_on {
+                "加入当前分屏"
+            } else {
+                "分屏浏览"
+            };
+            MenuAction::ui("icons/ui/columns-2.svg", label, move |this, w, cx| {
+                if let Some(id) = &tab_id {
+                    if add {
+                        this.select_tab(id, true, cx);
+                        return;
                     }
-                    this.toggle_split_view(w, cx);
-                },
-            )
+                    if grouped {
+                        this.select_tab(id, false, cx);
+                    }
+                }
+                this.toggle_split_view(w, cx);
+            })
         };
 
         match kind {
+            MenuKind::Split | MenuKind::Swap | MenuKind::Divider(_) => {
+                self.split_actions(kind, point)
+            }
             MenuKind::Toolbar => vec![toolbar_toggle(), sidebar_toggle(), new_tab()],
             MenuKind::App => {
                 let dark = self.workspace.theme == ThemeMode::Dark;
@@ -595,7 +714,7 @@ impl MugiApp {
                     items.push(split_item(None));
                 }
                 if !private {
-                    items.push(archive_item());
+                    items.push(history_item());
                 }
                 items.push(
                     MenuAction::ui("icons/ui/download.svg", "下载管理", |this, w, cx| {
@@ -700,7 +819,7 @@ impl MugiApp {
                 let fid_ren = fid.clone();
                 let fid_ung = fid.clone();
                 let fid_del = fid.clone();
-                vec![
+                let mut actions = vec![
                     MenuAction::ui("icons/ui/plus.svg", "添加收藏", move |this, w, cx| {
                         this.open_bookmark_editor(None, &fid_add, None, None, w, cx);
                     }),
@@ -730,7 +849,42 @@ impl MugiApp {
                             this.delete_bookmark(&fid_del, cx);
                         },
                     ),
-                ]
+                ];
+                let n = folder
+                    .children
+                    .iter()
+                    .filter(|n| matches!(n, crate::workspace::BookmarkNode::Link(_)))
+                    .count();
+                if n >= 2 {
+                    let open = fid.clone();
+                    actions.insert(
+                        0,
+                        MenuAction::ui(
+                            "icons/ui/columns-2.svg",
+                            if n > 4 {
+                                "分屏打开前四页"
+                            } else {
+                                "分屏打开"
+                            },
+                            move |a, _, cx| a.reopen_group(&open, cx),
+                        ),
+                    );
+                }
+                if folder.intact() && split_on && !private {
+                    actions.insert(
+                        1,
+                        MenuAction::ui(
+                            "icons/ui/star.svg",
+                            "用当前分屏更新组合",
+                            move |a, _, cx| {
+                                if a.workspace.save_group(Some(&fid)).is_some() {
+                                    a.show_notice("已更新分屏组合", None, cx);
+                                }
+                            },
+                        ),
+                    );
+                }
+                actions
             }
             MenuKind::BmLink => {
                 let Some(id) = target_id else {
@@ -1136,22 +1290,31 @@ impl MugiApp {
                 )
                 .key("Ctrl Shift D");
 
-                if private && kind == MenuKind::Site {
-                    return vec![copy_act, pin_act, toolbar_toggle()];
-                }
                 if kind == MenuKind::Site {
+                    let id = tab_id.clone();
+                    let info = MenuAction::ui(
+                        "icons/ui/globe-2.svg",
+                        "网站信息与权限",
+                        move |a, w, cx| a.open_site_info(&id, w, cx),
+                    );
+                    let web = crate::sites::web_host(&url).is_some();
+                    if private {
+                        let mut items = vec![copy_act, pin_act];
+                        if web {
+                            items.push(info);
+                        }
+                        return items;
+                    }
                     let url_ext = url.clone();
-                    let mut items = vec![
-                        copy_act,
-                        bm_act,
-                        pin_act,
-                        toolbar_toggle(),
-                        MenuAction::ui(
+                    let mut items = vec![copy_act, bm_act, pin_act];
+                    if web {
+                        items.push(info);
+                        items.push(MenuAction::ui(
                             "icons/ui/external-link.svg",
                             "在外部浏览器中打开",
                             move |_this, _w, cx| cx.open_url(&url_ext),
-                        ),
-                    ];
+                        ));
+                    }
                     if !self.workspace.preferences.native_colors_only
                         && let Some(host) = crate::sites::web_host(&url)
                     {
@@ -1185,7 +1348,6 @@ impl MugiApp {
                 let title_ren = tab_title.clone();
                 let id_mv = tab_id.clone();
                 let url_dup = url.clone();
-                let id_arch = tab_id.clone();
                 let home_opt = tab.home.clone().filter(|h| h != &url);
                 let mut items = vec![
                     pin_act,
@@ -1203,6 +1365,17 @@ impl MugiApp {
                     )
                     .with_next(),
                 ];
+                if space.group(&tab_id).is_some() {
+                    let id = tab_id.clone();
+                    items[1] = MenuAction::ui(
+                        "icons/ui/external-link.svg",
+                        "移出分屏",
+                        move |a, _, cx| {
+                            a.workspace.layout_mut().prune(|x| x != id);
+                            a.select_tab(&id, false, cx);
+                        },
+                    );
+                }
                 if !private {
                     items.insert(2, bm_act);
                 }
@@ -1242,19 +1415,24 @@ impl MugiApp {
                         move |this, _w, cx| this.navigate_tab(&id_home, &home_url, cx),
                     ));
                 }
-                let mut arch = MenuAction::ui(
-                    "icons/ui/archive.svg",
-                    if private {
-                        "关闭标签页"
-                    } else {
-                        "归档标签页"
-                    },
-                    move |this, _w, cx| this.close_tab(&id_arch, true, cx),
-                );
-                if !pinned {
-                    arch = arch.key("Ctrl W");
+                if !private {
+                    let id = tab_id.clone();
+                    items.push(MenuAction::ui(
+                        "icons/ui/archive.svg",
+                        "归档标签页",
+                        move |this, _, cx| this.close_tab(&id, true, cx),
+                    ));
                 }
-                items.push(arch);
+                if private || !tab.sleeping {
+                    // A sleeping private pin has no archive action to remove it.
+                    let remove_pin = tab.sleeping;
+                    items.push(
+                        MenuAction::ui("icons/ui/x.svg", "关闭标签页", move |this, _, cx| {
+                            this.close_tab(&tab_id, remove_pin, cx);
+                        })
+                        .key("Ctrl W"),
+                    );
+                }
                 items
             }
             MenuKind::Back | MenuKind::Forward => {
@@ -1337,7 +1515,9 @@ impl MugiApp {
             .current_tab_ids()
             .into_iter()
             .filter(|id| {
-                (id != &space.active || folder.is_some())
+                (!matches!(mode, CommandMode::Split | CommandMode::Replace)
+                    || space.group(id).is_none())
+                    && (id != &space.active || folder.is_some())
                     && folder
                         .map(|f| self.workspace.locate(id).as_deref() != Some(f))
                         .unwrap_or(true)
@@ -1375,7 +1555,13 @@ impl MugiApp {
                     if f.is_some() {
                         this.go(&turl, mode, f.as_deref(), None, cx);
                     } else {
-                        this.select_tab(&tid, mode == CommandMode::Split, cx);
+                        if mode == CommandMode::Replace {
+                            let old = this.workspace.layout().active.clone();
+                            this.replace_split(&old, &tid);
+                            this.close_panel(cx);
+                        } else {
+                            this.select_tab(&tid, mode == CommandMode::Split, cx);
+                        }
                     }
                 }),
             ));
@@ -1403,7 +1589,7 @@ impl MugiApp {
                     item.title,
                     Some(group),
                     Rc::new(move |this, _w, cx| {
-                        if f.is_some() {
+                        if f.is_some() || mode == CommandMode::Replace {
                             this.go(&url, mode, f.as_deref(), None, cx);
                         } else {
                             let target = if mode == CommandMode::Split {
@@ -1421,6 +1607,7 @@ impl MugiApp {
                 .workspace
                 .visits
                 .iter()
+                .take(500)
                 .filter(|v| {
                     format!("{} {}", v.title, v.url)
                         .to_lowercase()
@@ -1964,7 +2151,17 @@ impl MugiApp {
         } else {
             for (tab, time) in filtered {
                 let tid = tab.id.clone();
-                let title = tab.title();
+                let mut title = tab.title();
+                if !sleeping
+                    && let Some(entry) = self
+                        .workspace
+                        .archive
+                        .iter()
+                        .find(|e| e.tab.id == tid && e.whole)
+                    && let Some(g) = &entry.group
+                {
+                    title = format!("分屏组合 · {} 页 · {}", g.tree.ids().len(), title);
+                }
                 let icon = icon_for(tab.home.as_deref().unwrap_or_else(|| tab.url()));
                 let ts = relative_time(time);
                 list = list.child(
@@ -2310,7 +2507,15 @@ impl MugiApp {
             .overflow_y_scroll();
         for (label, keys) in SHORTCUTS {
             if self.workspace.is_private()
-                && matches!(*keys, "Alt 1-9" | "Ctrl Shift D" | "Ctrl Shift T")
+                && matches!(
+                    *keys,
+                    "Alt 1-9"
+                        | "Ctrl Shift D"
+                        | "Ctrl Shift T"
+                        | "Ctrl H"
+                        | "Ctrl Shift H"
+                        | "Ctrl Shift Delete"
+                )
             {
                 continue;
             }
@@ -2394,7 +2599,7 @@ impl MugiApp {
             "清空归档？".to_string()
         };
         let body = if deleting_space {
-            "此空间的标签、收藏和归档将从列表移除，其他空间不受影响。本地数据目录暂时保留。"
+            "将从所有窗口删除此空间的标签、收藏、历史、密码和网站数据，无法撤销。已下载的文件会保留。"
         } else {
             "清空后将无法再恢复这些标签页。"
         };
@@ -2477,14 +2682,7 @@ impl MugiApp {
                             .child(confirm_label)
                             .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
                                 if deleting_space {
-                                    if this.workspace.downloads.iter().any(|d| d.active()) {
-                                        this.show_notice("请先完成或取消此空间的下载", None, cx);
-                                        return;
-                                    }
-                                    for d in &this.workspace.downloads {
-                                        this.activity.transfers.remove(&d.id);
-                                    }
-                                    this.workspace.remove_current_space();
+                                    this.delete_space(cx);
                                 } else {
                                     this.workspace.archive.clear();
                                 }
@@ -2493,5 +2691,212 @@ impl MugiApp {
                     ),
             )
             .into_any_element()
+    }
+}
+
+impl MugiApp {
+    fn split_actions(&self, kind: MenuKind, point: Point<Pixels>) -> Vec<MenuAction> {
+        use crate::split::Tree;
+        let l = self.workspace.layout();
+        let Some(group) = l.current_group() else {
+            return vec![];
+        };
+        let ids = group.tree.ids();
+        let focus = l.active.clone();
+        if kind == MenuKind::Swap {
+            return ids
+                .into_iter()
+                .filter(|id| id != &focus)
+                .map(|id| {
+                    let title = self.workspace.tabs[&id].title();
+                    MenuAction::ui("icons/ui/slide-right.svg", title, move |a, _, cx| {
+                        if let Some(g) = a.workspace.layout_mut().current_mut() {
+                            g.swap(&g.focus.clone(), &id);
+                        }
+                        cx.notify();
+                    })
+                })
+                .collect();
+        }
+        if let MenuKind::Divider(key) = kind {
+            return vec![
+                MenuAction::ui(
+                    "icons/ui/slide-right.svg",
+                    "交换两侧",
+                    move |a, _, cx| {
+                        if let Some(Tree::Cut { children, .. }) = a
+                            .workspace
+                            .layout_mut()
+                            .current_mut()
+                            .and_then(|g| g.tree.node(key))
+                        {
+                            children.swap(0, 1);
+                        }
+                        cx.notify();
+                    },
+                ),
+                MenuAction::ui(
+                    "icons/ui/columns-2.svg",
+                    "切换分割方向",
+                    move |a, _, cx| {
+                        if let Some(Tree::Cut { vertical, .. }) = a
+                            .workspace
+                            .layout_mut()
+                            .current_mut()
+                            .and_then(|g| g.tree.node(key))
+                        {
+                            *vertical = !*vertical;
+                        }
+                        cx.notify();
+                    },
+                ),
+                MenuAction::ui(
+                    "icons/ui/sliders-horizontal.svg",
+                    "局部均分",
+                    move |a, _, cx| {
+                        if let Some(g) = a.workspace.layout_mut().current_mut() {
+                            g.tree.set_ratio(key, 0.5);
+                        }
+                        cx.notify();
+                    },
+                ),
+            ];
+        }
+        let mut actions = vec![];
+        if ids.len() < 4 {
+            actions.push(MenuAction::ui(
+                "icons/ui/plus.svg",
+                "添加页面",
+                |a, w, cx| a.open_command(CommandMode::Split, None, w, cx),
+            ));
+        }
+        let two = ids.len() == 2;
+        actions.push(MenuAction::ui(
+            "icons/ui/slide-right.svg",
+            "交换位置",
+            move |a, _, cx| {
+                if two {
+                    if let Some(Tree::Cut { children, .. }) =
+                        a.workspace.layout_mut().current_mut().map(|g| &mut g.tree)
+                    {
+                        children.swap(0, 1);
+                    }
+                    cx.notify();
+                } else {
+                    a.open_menu(MenuKind::Swap, point, None, cx);
+                }
+            },
+        ));
+        if two {
+            let vertical = matches!(group.tree, Tree::Cut { vertical: true, .. });
+            actions.push(MenuAction::ui(
+                "icons/ui/columns-2.svg",
+                if vertical {
+                    "切换上下分屏"
+                } else {
+                    "切换左右分屏"
+                },
+                |a, _, cx| {
+                    if let Some(g) = a.workspace.layout_mut().current_mut()
+                        && let Tree::Cut { vertical, .. } = &mut g.tree
+                    {
+                        *vertical = !*vertical;
+                        g.solo = false;
+                    }
+                    cx.notify();
+                },
+            ));
+        }
+        actions.push(MenuAction::ui(
+            "icons/ui/rotate-cw.svg",
+            "顺时针旋转",
+            |a, _, cx| {
+                if let Some(g) = a.workspace.layout_mut().current_mut() {
+                    g.tree.transform(true);
+                    g.solo = false;
+                }
+                cx.notify();
+            },
+        ));
+        actions.push(MenuAction::ui(
+            "icons/ui/columns-2.svg",
+            "左右镜像",
+            |a, _, cx| {
+                if let Some(g) = a.workspace.layout_mut().current_mut() {
+                    g.tree.transform(false);
+                    g.solo = false;
+                }
+                cx.notify();
+            },
+        ));
+        actions.push(MenuAction::ui(
+            "icons/ui/sliders-horizontal.svg",
+            "恢复均分",
+            |a, _, cx| {
+                if let Some(g) = a.workspace.layout_mut().current_mut() {
+                    g.tree.equalize();
+                    g.solo = false;
+                }
+                cx.notify();
+            },
+        ));
+        actions.push(MenuAction::ui(
+            if group.solo {
+                "icons/ui/minimize-2.svg"
+            } else {
+                "icons/ui/maximize-2.svg"
+            },
+            if group.solo {
+                "恢复分屏"
+            } else {
+                "聚焦当前页面"
+            },
+            |a, _, cx| {
+                if let Some(g) = a.workspace.layout_mut().current_mut() {
+                    g.solo = !g.solo;
+                }
+                cx.notify();
+            },
+        ));
+        actions.push(MenuAction::ui(
+            "icons/ui/copy.svg",
+            "替换当前页面",
+            |a, w, cx| a.open_command(CommandMode::Replace, None, w, cx),
+        ));
+        actions.push(MenuAction::ui(
+            "icons/ui/external-link.svg",
+            "移出当前页面",
+            |a, _, cx| {
+                let l = a.workspace.layout_mut();
+                let id = l.active.clone();
+                l.prune(|x| x != id);
+                cx.notify();
+            },
+        ));
+        if !self.workspace.is_private() {
+            actions.push(MenuAction::ui(
+                "icons/ui/star.svg",
+                "保存为组合",
+                |a, _, cx| {
+                    if a.workspace.save_group(None).is_some() {
+                        a.show_notice("分屏组合已保存到收藏夹", None, cx);
+                    }
+                },
+            ));
+        }
+        actions.push(MenuAction::ui(
+            "icons/ui/minus.svg",
+            "解除分屏",
+            move |a, _, cx| {
+                a.workspace.layout_mut().ungroup(&focus);
+                cx.notify();
+            },
+        ));
+        actions.push(MenuAction::ui(
+            "icons/ui/x.svg",
+            "关闭整个组合",
+            move |a, _, cx| a.request_close(ids.clone(), true, false, cx),
+        ));
+        actions
     }
 }

@@ -9,7 +9,64 @@ use std::{
     time::{Duration, Instant},
 };
 use webview2_com::{CoTaskMemPWSTR, Microsoft::Web::WebView2::Win32::*};
-use windows::core::{BOOL, PWSTR};
+use windows::core::{BOOL, HSTRING, PWSTR};
+
+/// Keep the WebView decision pending while Windows is asking for a name.
+/// Closing the tab/window or dropping an unanswered event cancels it.
+pub struct PendingDownload {
+    args: ICoreWebView2DownloadStartingEventArgs,
+    deferral: ICoreWebView2Deferral,
+    path: String,
+    accepted: bool,
+}
+impl PendingDownload {
+    pub fn new(args: ICoreWebView2DownloadStartingEventArgs) -> windows::core::Result<Self> {
+        unsafe {
+            let mut raw = PWSTR::null();
+            args.ResultFilePath(&mut raw)?;
+            let path = CoTaskMemPWSTR::from(raw).to_string();
+            args.SetHandled(true)?;
+            let deferral = args.GetDeferral()?;
+            Ok(Self {
+                args,
+                deferral,
+                path,
+                accepted: false,
+            })
+        }
+    }
+    fn accept(
+        mut self,
+        chosen: Option<&Path>,
+    ) -> anyhow::Result<(ICoreWebView2DownloadOperation, String)> {
+        let path = chosen.unwrap_or_else(|| Path::new(&self.path));
+        if let Some(dir) = path.parent() {
+            anyhow::ensure!(
+                !crate::storage::is_profile_path(dir),
+                "download inside a browser profile"
+            );
+        }
+        unsafe {
+            let op = self.args.DownloadOperation()?;
+            if chosen.is_some() {
+                self.args
+                    .SetResultFilePath(&HSTRING::from(path.as_os_str()))?;
+            }
+            self.accepted = true;
+            Ok((op, path.to_string_lossy().into_owned()))
+        }
+    }
+}
+impl Drop for PendingDownload {
+    fn drop(&mut self) {
+        unsafe {
+            if !self.accepted {
+                let _ = self.args.SetCancel(true);
+            }
+            let _ = self.deferral.Complete();
+        }
+    }
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Media {
@@ -138,6 +195,7 @@ impl Fullscreen {
 pub struct Activity {
     pub fullscreen: Fullscreen,
     pub transfers: HashMap<String, Transfer>,
+    pub choosing: Option<String>,
 }
 impl MugiApp {
     pub fn open_activity(&mut self, media: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -148,7 +206,58 @@ impl MugiApp {
         self.panel = Some(Panel::Activity(media));
         cx.notify();
     }
-    pub fn track_download(
+    pub fn begin_download(
+        &mut self,
+        space: String,
+        pending: PendingDownload,
+        owner: Option<crate::webview::WebViewHost>,
+        can_prompt: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(data) = self.workspace.data.get(&space) else {
+            return;
+        };
+        let begin = move |app: &mut Self,
+                          pending: PendingDownload,
+                          path: Option<&Path>,
+                          cx: &mut Context<Self>| {
+            match pending.accept(path) {
+                Ok((op, path)) => app.track_download(space, op, path, owner, cx),
+                Err(_) if app.workspace.current == space => {
+                    app.show_notice("无法保存，请选择浏览器数据目录以外的位置", None, cx)
+                }
+                Err(_) => (),
+            }
+        };
+        if !data.ask_download {
+            return begin(self, pending, None, cx);
+        }
+        if !can_prompt || self.activity.choosing.is_some() {
+            return;
+        }
+        let suggested = Path::new(&pending.path);
+        let Some(dir) = suggested.parent() else {
+            return;
+        };
+        let pick = cx.prompt_for_new_path(dir, suggested.file_name().and_then(|s| s.to_str()));
+        self.activity.choosing = Some(self.workspace.current.clone());
+        cx.spawn(async move |weak, cx| {
+            let result = pick.await;
+            let _ = weak.update(cx, |app, cx| {
+                if app.activity.choosing.take().as_ref() != Some(&app.workspace.current) {
+                    return;
+                }
+                match result {
+                    Ok(Ok(Some(path))) => begin(app, pending, Some(&path), cx),
+                    Ok(Ok(None)) => (),
+                    _ => app.show_notice("无法打开保存窗口，下载已取消", None, cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn track_download(
         &mut self,
         space: String,
         op: ICoreWebView2DownloadOperation,
@@ -235,6 +344,7 @@ impl MugiApp {
                             transfer.resumable = false;
                         }
                         let running = item.status == Status::Running;
+                        let completed = old.1 != Status::Done && item.status == Status::Done;
                         if old.1 != item.status {
                             eprintln!("[mugi-web] transfer {:?}", item.status);
                         }
@@ -246,6 +356,9 @@ impl MugiApp {
                             && !(item.status == Status::Interrupted && transfer.resumable)
                         {
                             this.activity.transfers.remove(&id);
+                        }
+                        if completed && this.workspace.current == space && this.notice.is_none() {
+                            this.show_notice("下载完成", None, cx);
                         }
                         this.activity.transfers.contains_key(&id)
                     })

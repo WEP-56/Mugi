@@ -23,6 +23,10 @@ use windows::{
     core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
 };
 
+mod new_window;
+pub mod site;
+pub use new_window::NewWindow;
+
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
@@ -107,7 +111,6 @@ pub struct Entry {
     pub title: String,
 }
 
-#[derive(Clone, Debug)]
 pub enum Event {
     Ready,
     Extension(usize, &'static str),
@@ -122,12 +125,15 @@ pub enum Event {
     LinkDrag(bool),
     Media(crate::activity::Media),
     Fullscreen(bool),
-    Download(ICoreWebView2DownloadOperation, String),
+    Download(crate::activity::PendingDownload),
     History(History),
     Reveal,
     Focus,
     New(String),
+    Window(NewWindow),
+    WindowClosed,
     Key(u32),
+    Zoom,
     Loading(bool),
     Visited(String, String),
     Failed,
@@ -136,6 +142,7 @@ pub enum Event {
 
 struct Inner {
     private: bool,
+    navigation_error: Option<COREWEBVIEW2_WEB_ERROR_STATUS>,
     web_passwords: Option<bool>,
     web_passwords_failed: bool,
     colors: Option<Colors>,
@@ -162,6 +169,11 @@ struct Inner {
     awaiting_ready: bool,
     muted: bool,
     status: String,
+}
+fn visible(owner: &std::rc::Weak<RefCell<Inner>>) -> bool {
+    owner
+        .upgrade()
+        .is_some_and(|owner| owner.try_borrow().is_ok_and(|s| s.visible && !s.closed))
 }
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -216,21 +228,15 @@ fn favicon_png(stream: &windows::Win32::System::Com::IStream) -> Option<Vec<u8>>
 }
 
 // Ternlet 3ca7e96 webview-host, sections 10 and fullscreen (MIT).
-fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
+type SaveKey = Rc<std::cell::Cell<Option<std::time::Instant>>>;
+fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>, save_key: SaveKey) {
     let mut token = 0;
     if let Ok(v) = view.cast::<ICoreWebView2_4>() {
         let downloads = tx.clone();
         let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
             if let Some(args) = args {
-                unsafe {
-                    let op = args.DownloadOperation()?;
-                    let mut raw = PWSTR::null();
-                    args.ResultFilePath(&mut raw)?;
-                    let path = CoTaskMemPWSTR::from(raw).to_string();
-                    if downloads.try_send(Event::Download(op, path)).is_ok() {
-                        args.SetHandled(true)?;
-                    }
-                }
+                let pending = crate::activity::PendingDownload::new(args)?;
+                let _ = downloads.try_send(Event::Download(pending));
             }
             Ok(())
         }));
@@ -252,12 +258,22 @@ fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
     unsafe {
         let _ = view.add_ContainsFullScreenElementChanged(&handler, &mut token);
     }
+    let ready = tx.clone();
+    let closed = tx.clone();
     let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
         if let Some(args) = args {
             let mut raw = PWSTR::null();
             if unsafe { args.TryGetWebMessageAsString(&mut raw) }.is_ok() {
                 let text = CoTaskMemPWSTR::from(raw).to_string();
-                if text == "mugi:extension-change" {
+                if text == "mugi:save" {
+                    // A web message alone can never open a system dialog.
+                    if save_key
+                        .take()
+                        .is_some_and(|key| key.elapsed().as_secs() < 2)
+                    {
+                        let _ = tx.try_send(Event::Key(0x53));
+                    }
+                } else if text == "mugi:extension-change" {
                     let mut source = PWSTR::null();
                     unsafe {
                         args.Source(&mut source)?;
@@ -278,18 +294,37 @@ fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
     }));
     unsafe {
         let _ = view.add_WebMessageReceived(&handler, &mut token);
-        let ready =
-            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
-        let _ = view.AddScriptToExecuteOnDocumentCreated(
-            &HSTRING::from(concat!(
-                include_str!("idle.js"),
-                "\n",
-                include_str!("media.js"),
-                "\n",
-                include_str!("link_drag.js")
-            )),
-            &ready,
+        let _ = view.add_WindowCloseRequested(
+            &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                let _ = closed.try_send(Event::WindowClosed);
+                Ok(())
+            })),
+            &mut token,
         );
+        // The target must finish installing document scripts before SetNewWindow.
+        let installed = ready.clone();
+        let handler =
+            AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(move |_, _| {
+                let _ = installed.try_send(Event::Ready);
+                Ok(())
+            }));
+        if view
+            .AddScriptToExecuteOnDocumentCreated(
+                &HSTRING::from(concat!(
+                    include_str!("idle.js"),
+                    "\n",
+                    include_str!("media.js"),
+                    "\n",
+                    include_str!("link_drag.js"),
+                    "\n",
+                    include_str!("save_key.js")
+                )),
+                &handler,
+            )
+            .is_err()
+        {
+            let _ = ready.try_send(Event::Ready);
+        }
     }
 }
 
@@ -463,6 +498,7 @@ impl WebViewHost {
         Ok(Self {
             inner: Rc::new(RefCell::new(Inner {
                 private,
+                navigation_error: None,
                 web_passwords: None,
                 web_passwords_failed: false,
                 colors: None,
@@ -642,6 +678,9 @@ impl WebViewHost {
                                             }
                                         }
                                     }
+                                    if error != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+                                        s.navigation_error = (!success.as_bool()).then_some(error);
+                                    }
                                     s.status = if success.as_bool() {
                                         "WebView2 loaded".into()
                                     } else {
@@ -675,11 +714,23 @@ impl WebViewHost {
         }
 
         // Follow Ternlet's accelerator routing. Do not call into GPUI during a COM callback.
+        let tab = inner.borrow().web_passwords.is_some();
         if let Some(tx) = inner.borrow().events.clone() {
             // Extension helpers don't own downloads, media, or website history.
-            if inner.borrow().web_passwords.is_some() {
+            let save_key = SaveKey::default();
+            if tab {
                 observe_tab(&webview, tx.clone());
-                observe_activity(&webview, tx.clone());
+                observe_activity(&webview, tx.clone(), save_key.clone());
+                let zoom = tx.clone();
+                unsafe {
+                    controller.add_ZoomFactorChanged(
+                        &ZoomFactorChangedEventHandler::create(Box::new(move |_, _| {
+                            let _ = zoom.try_send(Event::Zoom);
+                            Ok(())
+                        })),
+                        &mut token,
+                    )?;
+                }
             }
             let starting = recovery.clone();
             let source = recovery.clone();
@@ -690,7 +741,7 @@ impl WebViewHost {
             let title = tx.clone();
             let history = tx.clone();
             let focus = tx.clone();
-            let new_window = tx.clone();
+            new_window::observe(&webview, tab, tx.clone())?;
             let dismiss = tx.clone();
             let popup = inner.borrow().pending.starts_with("chrome-extension://")
                 && inner.borrow().pending.contains("/mugi-action.html#");
@@ -806,25 +857,6 @@ impl WebViewHost {
                     })),
                     &mut token,
                 )?;
-                webview.add_NewWindowRequested(
-                    &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
-                        if let Some(args) = args {
-                            args.SetHandled(true)?;
-                            let mut user = BOOL(0);
-                            args.IsUserInitiated(&mut user)?;
-                            if user.as_bool() {
-                                let mut url = PWSTR::null();
-                                args.Uri(&mut url)?;
-                                let url = CoTaskMemPWSTR::from(url).to_string();
-                                if let Some(url) = crate::sites::parse_address(&url) {
-                                    let _ = new_window.try_send(Event::New(url));
-                                }
-                            }
-                        }
-                        Ok(())
-                    })),
-                    &mut token,
-                )?;
                 controller.add_AcceleratorKeyPressed(
                     &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                         use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -839,6 +871,10 @@ impl WebViewHost {
                                 let ctrl = GetKeyState(VK_CONTROL.0 as i32) < 0;
                                 let alt = GetKeyState(VK_MENU.0 as i32) < 0;
                                 let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
+                                if tab && ctrl && !alt && !shift && key == 0x53 {
+                                    save_key.set(Some(std::time::Instant::now()));
+                                    return Ok(());
+                                }
                                 if popup && key == 27 {
                                     args.SetHandled(true)?;
                                     let _ = tx.try_send(Event::Dismiss);
@@ -853,47 +889,13 @@ impl WebViewHost {
                                         return Ok(());
                                     }
                                 }
-                            }
-                            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                                && key == 0x7a
-                                && GetKeyState(VK_CONTROL.0 as i32) >= 0
-                                && GetKeyState(VK_MENU.0 as i32) >= 0
-                            {
-                                args.SetHandled(true)?;
-                                let _ = tx.try_send(Event::Key(key));
-                                return Ok(());
-                            }
-                            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
-                                && GetKeyState(VK_CONTROL.0 as i32) < 0
-                                && GetKeyState(VK_MENU.0 as i32) >= 0
-                            {
-                                let shift = GetKeyState(VK_SHIFT.0 as i32) < 0;
-                                if shift {
-                                    if !matches!(key, 0x44 | 0x42 | 0x54 | 0x4e | 9) {
-                                        return Ok(());
-                                    }
-                                    key += 0x100;
-                                } else if !matches!(
-                                    key,
-                                    0xbc | 0x4a
-                                        | 0x4e
-                                        | 0x53
-                                        | 0x4c
-                                        | 0x54
-                                        | 0x57
-                                        | 0x52
-                                        | 0x44
-                                        | 9
-                                        | 0xbb
-                                        | 0xbd
-                                        | 0x30
-                                        | 0x6b
-                                        | 0x6d
-                                ) {
-                                    return Ok(());
+                                if let Some(key) =
+                                    crate::commands::accelerator(key, ctrl, alt, shift)
+                                    && (tab || matches!(key, 0x4e | 0x14e))
+                                {
+                                    args.SetHandled(true)?;
+                                    let _ = tx.try_send(Event::Key(key));
                                 }
-                                args.SetHandled(true)?;
-                                let _ = tx.try_send(Event::Key(key));
                             }
                         }
                         Ok(())
@@ -902,16 +904,40 @@ impl WebViewHost {
                 )?;
             }
         }
+        // Let the runtime display its origin-labelled permission prompt and
+        // persist decisions in this profile. Hidden helpers have no such UI.
+        let owner = Rc::downgrade(inner);
+        let external = owner.clone();
         unsafe {
             webview.add_PermissionRequested(
                 &PermissionRequestedEventHandler::create(Box::new(move |_, args| {
-                    if let Some(args) = args {
+                    if let Some(args) = args
+                        && (!tab || !visible(&owner))
+                    {
+                        if let Ok(v3) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                            v3.SetSavesInProfile(false)?;
+                        }
                         args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                     }
                     Ok(())
                 })),
                 &mut token,
             )?;
+            if let Ok(v) = webview.cast::<ICoreWebView2_18>() {
+                v.add_LaunchingExternalUriScheme(
+                    &LaunchingExternalUriSchemeEventHandler::create(Box::new(move |_, args| {
+                        if let Some(args) = args {
+                            let mut user = BOOL(0);
+                            args.IsUserInitiated(&mut user)?;
+                            if !tab || !visible(&external) || !user.as_bool() {
+                                args.SetCancel(true)?;
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+            }
         }
         // Apply the latest queued layout, visibility, zoom and navigation.
         let host = Self {
@@ -922,7 +948,9 @@ impl WebViewHost {
             (s.bounds, s.zoom, s.visible, s.pending.clone())
         };
         host.apply_bounds(bounds)?;
-        host.set_zoom(zoom)?;
+        if zoom != 1. {
+            host.set_zoom(zoom)?;
+        }
         host.set_visible(visible)?;
         let mut pid = 0;
         unsafe {
@@ -937,7 +965,9 @@ impl WebViewHost {
             host.set_muted(true)?;
         }
         if let Some(tx) = host.event_sender() {
-            let _ = tx.try_send(Event::Ready);
+            if !tab {
+                let _ = tx.try_send(Event::Ready);
+            }
         } else {
             inner.borrow_mut().awaiting_ready = false;
             host.load(pending)?;
@@ -1344,23 +1374,17 @@ impl WebViewHost {
         Ok(())
     }
 
-    pub fn zoom_step(&self, step: i32) -> Result<()> {
+    pub fn zoom_percent(&self) -> Option<u16> {
         let mut factor = 1.;
-        if let Some(c) = self.controller() {
-            unsafe {
-                c.ZoomFactor(&mut factor)?;
-            }
+        unsafe {
+            self.controller()?.ZoomFactor(&mut factor).ok()?;
         }
-        self.set_zoom(if step == 0 {
-            1.
-        } else {
-            (factor + step as f64 * 0.1).clamp(0.25, 3.)
-        })
+        Some((factor * 100.).round() as u16)
     }
 
     pub fn set_zoom(&self, factor: f64) -> Result<()> {
-        if !factor.is_finite() || !(0.25..=3.0).contains(&factor) {
-            bail!("invalid test zoom factor");
+        if !factor.is_finite() || !(0.25..=5.0).contains(&factor) {
+            bail!("invalid zoom factor");
         }
         let (id, controller) = {
             let mut s = self.inner.borrow_mut();
@@ -1370,6 +1394,10 @@ impl WebViewHost {
         if let Some(c) = controller {
             let mut actual = 0.0;
             unsafe {
+                c.ZoomFactor(&mut actual)?;
+                if (actual - factor).abs() < 0.001 {
+                    return Ok(());
+                }
                 c.SetZoomFactor(factor)?;
                 c.ZoomFactor(&mut actual)?;
             }

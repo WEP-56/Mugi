@@ -33,7 +33,7 @@ impl MugiApp {
             ("top-split-view", 32., 18.5)
         };
         let active = self.workspace.active_tab();
-        let split = self.workspace.layout().split.is_some();
+        let split = self.workspace.layout().current_group().is_some();
         let offered = self.motion.split_offered();
         let over = offered && self.drag.over_split_button();
         let accent = gpui::rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc });
@@ -59,7 +59,20 @@ impl MugiApp {
         .relative()
         .border_1()
         .border_color(theme.ink.opacity(0.))
-        .child(ui_icon("icons/ui/columns-2.svg", icon_size, color));
+        .child(if let Some(g) = self.workspace.layout().current_group() {
+            layout_icon(
+                &g.tree,
+                icon_size,
+                color.opacity(0.4 + 0.6 * self.motion.composition()),
+            )
+        } else {
+            ui_icon(
+                "icons/ui/columns-2.svg",
+                icon_size,
+                color.opacity(0.4 + 0.6 * self.motion.composition()),
+            )
+            .into_any_element()
+        });
         if let Some(tab) = active {
             btn = btn
                 .child(self.drop_zone(crate::drag::Zone::SplitButton(tab.id.clone())))
@@ -854,4 +867,31 @@ impl MugiApp {
                 d.child(self.render_caption_buttons(true, m, theme, window, cx))
             })
     }
+}
+
+pub(crate) fn layout_icon(
+    tree: &crate::split::Tree,
+    size: f32,
+    ink: gpui::Hsla,
+) -> gpui::AnyElement {
+    let mut icon = div().relative().w(px(size)).h(px(size * 0.82)).flex_none();
+    let mut t = tree.clone();
+    t.equalize();
+    for (_, r) in t
+        .plan(crate::split::Rect::size(size, size * 0.82), 1.5)
+        .pages
+    {
+        icon = icon.child(
+            div()
+                .absolute()
+                .left(px(r.x))
+                .top(px(r.y))
+                .w(px(r.w))
+                .h(px(r.h))
+                .rounded(px(1.5))
+                .border_1()
+                .border_color(ink),
+        );
+    }
+    icon.into_any_element()
 }

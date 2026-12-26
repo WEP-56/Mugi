@@ -111,11 +111,16 @@ impl Profile {
                 out.firefox(&db)?
             }
             if history {
-                let mut query=db.prepare(if firefox{"SELECT url,coalesce(title,'') FROM moz_places WHERE last_visit_date>0 ORDER BY last_visit_date DESC LIMIT 500"}else{"SELECT url,coalesce(title,'') FROM urls WHERE last_visit_time>0 AND hidden=0 ORDER BY last_visit_time DESC LIMIT 500"})?;
+                let mut query = db.prepare(if firefox {
+                    "SELECT url,coalesce(title,''),last_visit_date/1000 FROM moz_places WHERE last_visit_date>0 ORDER BY last_visit_date DESC LIMIT 500"
+                } else {
+                    "SELECT url,coalesce(title,''),max(0,last_visit_time/1000-11644473600000) FROM urls WHERE last_visit_time>0 AND hidden=0 ORDER BY last_visit_time DESC LIMIT 500"
+                })?;
                 for row in query.query_map([], |r| {
                     Ok(Visit {
                         url: r.get(0)?,
                         title: r.get(1)?,
+                        time_ms: r.get(2)?,
                     })
                 })? {
                     let v = row?;
@@ -163,6 +168,7 @@ impl Preview {
                 Visit {
                     title: name.into(),
                     url: url.into(),
+                    time_ms: 0,
                 },
             ));
         }
@@ -177,7 +183,14 @@ impl Preview {
             let parent: i64 = r.get(1)?;
             let title: String = r.get(2)?;
             match r.get::<_, Option<String>>(3)? {
-                Some(url) if valid(&url) => links.push((parent, Visit { title, url })),
+                Some(url) if valid(&url) => links.push((
+                    parent,
+                    Visit {
+                        title,
+                        url,
+                        time_ms: 0,
+                    },
+                )),
                 None => {
                     folders.insert(id, (parent, title));
                 }
@@ -207,7 +220,7 @@ impl Preview {
         seen = w.visits.iter().map(|v| key(&v.url)).collect();
         self.history.retain(|v| seen.insert(key(&v.url)));
         self.duplicates += before - self.links.len() - self.history.len();
-        let free = 500usize.saturating_sub(w.visits.len());
+        let free = crate::history::LIMIT.saturating_sub(w.visits.len());
         self.overflow += self.history.len().saturating_sub(free);
         self.history.truncate(free);
     }
@@ -244,6 +257,7 @@ impl Preview {
             w.set_bookmark_folder_expanded(&root, false);
         }
         w.visits.extend(self.history);
+        w.visits.sort_by_key(|v| std::cmp::Reverse(v.time_ms));
         summary
     }
 }
@@ -286,10 +300,11 @@ mod tests {
     #[test]
     fn preserve_local_history() {
         let mut w = Workspace::initial();
-        w.visits = vec![Visit::default(); 500];
+        w.visits = vec![Visit::default(); crate::history::LIMIT];
         let mut p = Preview::default();
         p.history.push(Visit {
             url: "https://b.test".into(),
+            time_ms: 0,
             title: String::new(),
         });
         p.filter(&w);

@@ -101,7 +101,7 @@ impl MugiApp {
 
         let space = self.workspace.layout().clone();
         let active_id = space.active.clone();
-        let split_pair = space.split.clone();
+
         let favorites = self.workspace.favorites.clone();
         let bookmarks = self.workspace.bookmarks.clone();
         let bookmarks_expanded =
@@ -115,7 +115,22 @@ impl MugiApp {
         let overflow = visible.len() < spaces.len();
         let current_space_id = self.workspace.current.clone();
         let pinned_ids = space.pinned.clone();
-        let today_ids = self.workspace.awake_today();
+        let today_ids: Vec<_> = space
+            .today
+            .iter()
+            .filter(|id| {
+                space.group(id).map_or_else(
+                    || {
+                        self.workspace
+                            .tabs
+                            .get(*id)
+                            .is_some_and(|t| t.suspended_at.is_none())
+                    },
+                    |g| g.anchor == **id,
+                )
+            })
+            .cloned()
+            .collect();
 
         let mut container = div()
             .id("mugi-sidebar")
@@ -540,27 +555,12 @@ impl MugiApp {
         }
         for id in &pinned_ids {
             if let Some(folder) = self.workspace.folders.get(id).cloned() {
-                pinned_section = pinned_section.child(self.render_pinned_folder(
-                    &folder,
-                    &active_id,
-                    &split_pair,
-                    compact,
-                    m,
-                    theme,
-                    cx,
-                ));
+                pinned_section = pinned_section
+                    .child(self.render_pinned_folder(&folder, &active_id, compact, m, theme, cx));
             } else if let Some(tab) = self.workspace.tabs.get(id).cloned() {
-                pinned_section = pinned_section.child(self.render_tab_row(
-                    &tab,
-                    "pinned",
-                    &active_id,
-                    &split_pair,
-                    compact,
-                    false,
-                    m,
-                    theme,
-                    cx,
-                ));
+                pinned_section = pinned_section.child(
+                    self.render_tab_row(&tab, "pinned", &active_id, compact, false, m, theme, cx),
+                );
             }
         }
         if !self.workspace.is_private() || !pinned_ids.is_empty() {
@@ -610,17 +610,9 @@ impl MugiApp {
         }
         for id in &today_ids {
             if let Some(tab) = self.workspace.tabs.get(id).cloned() {
-                today_section = today_section.child(self.render_tab_row(
-                    &tab,
-                    "today",
-                    &active_id,
-                    &split_pair,
-                    compact,
-                    false,
-                    m,
-                    theme,
-                    cx,
-                ));
+                today_section = today_section.child(
+                    self.render_tab_row(&tab, "today", &active_id, compact, false, m, theme, cx),
+                );
             }
         }
         scroll_body = scroll_body.child(today_section);
@@ -973,6 +965,8 @@ impl MugiApp {
                 .into_any_element()
         } else {
             let id_toggle = id.clone();
+            let saved = folder.intact();
+            let fold = id.clone();
             div()
                 .py(px(1.0))
                 .child(
@@ -992,7 +986,17 @@ impl MugiApp {
                         .text_color(theme.ink)
                         .child(crate::motion::hover_fill(7., hover_bg))
                         .hover(|s| s)
-                        .child(self.motion.chevron(&id, expanded, 13., muted))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("bm-fold-{id}")))
+                                .child(self.motion.chevron(&id, expanded, 13., muted))
+                                .on_click(cx.listener(move |a, _, _, cx| {
+                                    cx.stop_propagation();
+                                    a.workspace.toggle_bookmark_folder(&fold);
+                                    a.motion.fold(&fold, !expanded);
+                                    cx.notify();
+                                })),
+                        )
                         .child(
                             div()
                                 .w(px(18.0))
@@ -1000,7 +1004,15 @@ impl MugiApp {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(folder_mark(expanded, muted)),
+                                .child(
+                                    if let Some(g) =
+                                        folder.saved.as_ref().filter(|_| folder.intact())
+                                    {
+                                        crate::toolbar::layout_icon(&g.tree, 17., muted)
+                                    } else {
+                                        folder_mark(expanded, muted).into_any_element()
+                                    },
+                                ),
                         )
                         .child(
                             div()
@@ -1010,6 +1022,10 @@ impl MugiApp {
                                 .child(folder.name.clone()),
                         )
                         .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
+                            if saved {
+                                this.reopen_group(&id_toggle, cx);
+                                return;
+                            }
                             this.workspace.toggle_bookmark_folder(&id_toggle);
                             this.motion.fold(&id_toggle, !expanded);
                             cx.notify();
@@ -1072,7 +1088,6 @@ impl MugiApp {
         &self,
         folder: &Folder,
         active_id: &str,
-        split_pair: &Option<(String, String)>,
         compact: bool,
         m: &LayoutMetrics,
         theme: &Theme,
@@ -1080,7 +1095,15 @@ impl MugiApp {
     ) -> AnyElement {
         let expanded = folder.expanded || self.drag.expanded.contains(&folder.id);
         let is_editing = self.editing.as_deref() == Some(folder.id.as_str());
-        let selected = !expanded && folder.items.iter().any(|x| x == active_id);
+        let contains_active = folder.items.iter().any(|x| {
+            x == active_id
+                || self
+                    .workspace
+                    .layout()
+                    .group(x)
+                    .is_some_and(|g| g.anchor == *x && g.tree.contains(active_id))
+        });
+        let selected = !expanded && contains_active;
         let row_h = (m.row - 3.0).max(28.0);
         let hover_bg = theme.hover;
         let muted = theme.muted;
@@ -1181,7 +1204,7 @@ impl MugiApp {
         };
 
         let mut wrap = div().flex().flex_col().child(header);
-        let show_children = expanded && (!compact || folder.items.iter().any(|x| x == active_id));
+        let show_children = expanded && (!compact || contains_active);
         if show_children {
             if folder.items.is_empty() {
                 let fid = folder.id.clone();
@@ -1212,7 +1235,7 @@ impl MugiApp {
                 for tid in &folder.items {
                     if let Some(tab) = self.workspace.tabs.get(tid).cloned() {
                         wrap = wrap.child(self.render_tab_row(
-                            &tab, &folder.id, active_id, split_pair, compact, true, m, theme, cx,
+                            &tab, &folder.id, active_id, compact, true, m, theme, cx,
                         ));
                     }
                 }
@@ -1227,7 +1250,6 @@ impl MugiApp {
         tab: &Tab,
         group: &str,
         active_id: &str,
-        split_pair: &Option<(String, String)>,
         compact: bool,
         in_folder: bool,
         m: &LayoutMetrics,
@@ -1239,10 +1261,12 @@ impl MugiApp {
         let is_active = id == active_id;
         let is_editing = self.editing.as_deref() == Some(id.as_str());
         let is_pinned = group != "today";
-        let is_partner = split_pair
-            .as_ref()
-            .map(|(a, b)| (a == &id || b == &id) && !is_active)
-            .unwrap_or(false);
+        if let Some(g) = self.workspace.layout().group(&id) {
+            if g.anchor != id {
+                return div().into_any_element();
+            }
+            return self.compound(g, compact, in_folder, m, theme, cx);
+        }
         let home_return = tab
             .home
             .as_ref()
@@ -1336,7 +1360,10 @@ impl MugiApp {
 
         let mut row = div()
             .id(SharedString::from(format!("tab-row-el-{id}")))
-            .when(!is_active && !is_partner, |d| {
+            .when(is_active, |d| {
+                d.opacity(0.65 + 0.35 * self.motion.composition())
+            })
+            .when(!is_active, |d| {
                 d.child(crate::motion::hover_fill(8., hover_bg))
             })
             .child(self.drop_zone(Zone::Tab(id.clone())))
@@ -1410,8 +1437,6 @@ impl MugiApp {
                 .bg(theme.surface.opacity(0.4 + 0.6 * self.motion.selection()))
                 .shadow(theme.shadow())
                 .font_weight(FontWeight::MEDIUM);
-        } else if is_partner {
-            row = row.bg(hover_bg);
         } else {
             row = row.hover(move |s| s.text_color(ink));
         }
@@ -1447,5 +1472,263 @@ impl MugiApp {
         }
 
         div().py(px(1.0)).child(row).into_any_element()
+    }
+}
+
+#[derive(Clone)]
+struct PaneTip(String, gpui::Hsla, gpui::Hsla, crate::browser::Markers);
+impl gpui::Render for PaneTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .relative()
+            .child(MugiApp::mark_overlay(self.3.clone(), 6., self.1))
+            .max_w(px(400.))
+            .bg(self.1)
+            .text_color(self.2)
+            .rounded_md()
+            .p_2()
+            .text_xs()
+            .child(self.0.clone())
+    }
+}
+impl MugiApp {
+    fn compound(
+        &self,
+        g: &crate::split::Group,
+        compact: bool,
+        nested: bool,
+        m: &LayoutMetrics,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use gpui::relative;
+        let mut tree = g.tree.clone();
+        tree.equalize();
+        let selected = tree.contains(&self.workspace.layout().active);
+        let rows = tree.span(false);
+        let height = rows as f32 * (m.row - 4.).max(27.);
+        let ink = theme.ink;
+        let hover = theme.hover;
+        let inset = if nested && !compact { 24. } else { 0. };
+        let grip = if compact { 7. } else { 15. };
+        let grid_width = m.side_size - 2. * m.pad - inset - grip - 4.;
+        let mut grid = div().relative().flex_1().min_w_0().h(px(height));
+        let plan = tree.plan(crate::split::Rect::size(1., 1.), 0.);
+        for (id, r) in plan.pages {
+            let Some(t) = self.workspace.tabs.get(id) else {
+                continue;
+            };
+            let page = self.live.get(id);
+            let label = t.title();
+            let active = selected && id == g.focus;
+            let audio = t.muted || page.is_some_and(|p| p.playing);
+            // Reserve the right edge for closing even in a four-column group.
+            let width = grid_width * r.w - 2.;
+            let narrow = compact || width < if audio { 78. } else { 62. };
+            let sz = if compact {
+                (m.rail * r.w - 5.).clamp(6., 12.)
+            } else if narrow {
+                (width - 20.).clamp(10., 15.)
+            } else {
+                15.
+            };
+            let mark = page
+                .and_then(|p| p.favicon.as_ref())
+                .filter(|(u, _)| u == t.url())
+                .map(|(_, img)| img.clone())
+                .or_else(|| self.workspace.icons.get(t.url()));
+            let icon = if let Some(img) = mark {
+                gpui::img(img).size(px(sz)).into_any_element()
+            } else {
+                site_mark(icon_for(t.url()), sz, ink).into_any_element()
+            };
+            let busy = page.is_some_and(|p| p.loading);
+            let mid = id.to_owned();
+            let close = mid.clone();
+            let ctx = mid.clone();
+            let sel = mid.clone();
+            let hi = mid.clone();
+            let mute = mid.clone();
+            let tip = PaneTip(
+                format!("{}\n{}", label, t.url()),
+                theme.surface,
+                ink,
+                self.markers.clone(),
+            );
+            let cell = div()
+                .id(SharedString::from(format!("pane-{id}")))
+                .relative()
+                .size_full()
+                .overflow_hidden()
+                .rounded(px(6.))
+                .flex()
+                .items_center()
+                .when(compact, |d| d.justify_center())
+                .when(!compact && narrow, |d| d.pl(px(2.)))
+                .when(!narrow, |d| d.pl(px(5.)).pr(px(2.)).gap(px(3.)))
+                .cursor_pointer()
+                .text_color(if active { ink } else { theme.muted })
+                .text_xs()
+                .when(active, |d| {
+                    d.bg(theme.surface.opacity(0.5 + 0.5 * self.motion.selection()))
+                        .shadow(theme.shadow())
+                        .font_weight(FontWeight::MEDIUM)
+                })
+                .when(!active, |d| d.hover(move |s| s.bg(hover)))
+                .when(!selected && id == g.focus, |d| {
+                    d.bg(theme.surface.opacity(0.28))
+                })
+                .child(self.drop_zone(Zone::Member(id.into())))
+                .on_drag(self.drag_item(id, &label), crate::drag::preview)
+                .child(div().flex_none().child(icon))
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .when(!narrow, |d| d.child(label)),
+                    )
+                })
+                .when(busy, |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .w_full()
+                            .h(px(2.))
+                            .bg(gpui::rgb(0x659aff)),
+                    )
+                })
+                .when(audio, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("pane-sound-{id}")))
+                            .flex_none()
+                            .rounded_md()
+                            .bg(theme.surface)
+                            .when(compact, |d| d.absolute().bottom_0().right_0())
+                            .when(narrow && !compact, |d| {
+                                d.absolute().bottom_0().left(px(sz - 5.))
+                            })
+                            .child(ui_icon(
+                                if t.muted {
+                                    "icons/ui/mute.svg"
+                                } else {
+                                    "icons/ui/volume.svg"
+                                },
+                                if narrow { 10. } else { 13. },
+                                ink,
+                            ))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |a, _, _, cx| {
+                                cx.stop_propagation();
+                                a.toggle_mute(&mute, cx);
+                            })),
+                    )
+                })
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .id(SharedString::from(format!("pane-close-{id}")))
+                            .flex_none()
+                            .w(px(if narrow { 16. } else { 19. }))
+                            .h(px(19.))
+                            .rounded(px(5.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .hover(move |s| s.bg(hover))
+                            .active(|s| s.opacity(0.76))
+                            .child(ui_icon("icons/ui/x.svg", 13., theme.muted))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |a, _, _, cx| {
+                                cx.stop_propagation();
+                                a.close_tab(&close, false, cx);
+                            })),
+                    )
+                })
+                .tooltip(move |_, cx| cx.new(|_| tip.clone()).into())
+                .on_hover(cx.listener(move |a, on: &bool, _, cx| {
+                    if *on {
+                        a.pane_hover = Some(hi.clone());
+                    } else if a.pane_hover.as_ref() == Some(&hi) {
+                        a.pane_hover = None;
+                    }
+                    cx.notify();
+                }))
+                .on_click(cx.listener(move |a, _, _, cx| {
+                    a.select_tab(&sel, false, cx);
+                    if let Some(p) = a.live.get(&sel) {
+                        let _ = p.host.focus();
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |a, _, _, cx| {
+                        cx.stop_propagation();
+                        a.close_tab(&mid, true, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |a, e: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        a.open_menu(MenuKind::Tab, e.position, Some(ctx.clone()), cx);
+                    }),
+                );
+            grid = grid.child(
+                div()
+                    .absolute()
+                    .left(relative(r.x))
+                    .top(relative(r.y))
+                    .w(relative(r.w))
+                    .h(relative(r.h))
+                    .p(px(1.))
+                    .child(cell),
+            );
+        }
+        let mut drag = self.drag_item(&g.anchor, "分屏组合");
+        drag.whole = true;
+        let focus = g.focus.clone();
+        div()
+            .pl(px(inset))
+            .py(px(1.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .rounded(px(9.))
+                    .p(px(2.))
+                    .bg(theme.hover)
+                    .when(selected, |d| {
+                        d.opacity(0.6 + 0.4 * self.motion.composition())
+                    })
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("split-grip-{}", g.anchor)))
+                            .relative()
+                            .child(self.drop_zone(Zone::Tab(g.anchor.clone())))
+                            .w(px(grip))
+                            .flex_none()
+                            .h(px(height))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .child(crate::toolbar::layout_icon(
+                                &g.tree,
+                                if compact { 6. } else { 12. },
+                                theme.muted,
+                            ))
+                            .on_drag(drag, crate::drag::preview)
+                            .on_click(
+                                cx.listener(move |a, _, _, cx| a.select_tab(&focus, false, cx)),
+                            ),
+                    )
+                    .child(grid),
+            )
+            .into_any_element()
     }
 }

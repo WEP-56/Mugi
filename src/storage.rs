@@ -5,10 +5,17 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fs,
+    path::PathBuf,
+};
+mod cleanup;
 
 #[derive(Serialize, Deserialize)]
 struct Index {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    removed_spaces: BTreeSet<String>,
     #[serde(default)]
     preferences: crate::workspace::Preferences,
     spaces: Vec<String>,
@@ -40,6 +47,7 @@ pub fn root() -> Result<PathBuf> {
 
 // Keep the old unpartitioned mugi.sqlite3 and settings.toml untouched.
 pub struct Store {
+    cleanup: cleanup::Queue,
     root: PathBuf,
     last: HashMap<String, Vec<u8>>,
     icons: HashMap<String, crate::favicons::SavedIcons>,
@@ -52,6 +60,18 @@ pub fn space_dir(root: &std::path::Path, id: &str) -> Result<PathBuf> {
     );
     Ok(root.join("spaces").join(id))
 }
+// Never offer to save a user's file among the databases and disposable
+// WebView files. Resolve directory links and Windows path casing as well.
+pub fn is_profile_path(dir: &std::path::Path) -> bool {
+    let Ok(root) = root() else {
+        return true;
+    };
+    let spaces = root.join("spaces");
+    let spaces = spaces.canonicalize().unwrap_or(spaces);
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+    dir.ancestors()
+        .any(|d| d.as_os_str().eq_ignore_ascii_case(spaces.as_os_str()))
+}
 impl Store {
     fn path(&self, id: &str) -> Result<PathBuf> {
         Ok(space_dir(&self.root, id)?.join("state.sqlite3"))
@@ -60,6 +80,7 @@ impl Store {
         fs::create_dir_all(&root)?;
         let path = root.join("spaces.toml");
         let mut store = Self {
+            cleanup: Default::default(),
             root,
             index: String::new(),
             last: HashMap::new(),
@@ -78,6 +99,7 @@ impl Store {
             "active space missing"
         );
         let mut w = Workspace {
+            removed_spaces: index.removed_spaces,
             preferences: index.preferences,
             spaces: vec![],
             private_tabs: None,
@@ -94,12 +116,20 @@ impl Store {
             )?;
             let raw: Vec<u8> =
                 db.query_row("SELECT body FROM session WHERE id=1", [], |r| r.get(0))?;
-            let (space, mut data, seq): (Space, SpaceData, u64) = serde_json::from_slice(&raw)?;
+            let (mut space, mut data, seq): (Space, SpaceData, u64) = serde_json::from_slice(&raw)?;
             ensure!(
                 space.id == id && !w.data.contains_key(&id),
                 "space mismatch"
             );
             w.next_seq = w.next_seq.max(seq);
+            if let Some((a, b)) = space.layout.legacy_pair.take() {
+                space.layout.join(&a, &b, crate::split::Edge::Right);
+            }
+            space.layout.prune(|id| data.tabs.contains_key(id));
+            let active = space.layout.active.clone();
+            if let Some(g) = space.layout.current_mut() {
+                g.focus = active;
+            }
             w.spaces.push(space);
             for download in &mut data.downloads {
                 if download.active() {
@@ -112,6 +142,7 @@ impl Store {
             store.last.insert(id, raw);
         }
         w.apply_sleep_preferences();
+        store.cleanup.schedule(&store.root, &w);
         Ok((store, w))
     }
     pub fn icon_backfill_jobs(&self, w: &Workspace) -> Vec<(String, PathBuf, Vec<String>)> {
@@ -131,6 +162,7 @@ impl Store {
     pub fn save(&mut self, w: &Workspace) -> Result<()> {
         ensure!(!w.is_private(), "private windows cannot be saved");
         let index = toml::to_string(&Index {
+            removed_spaces: cleanup::pending(&self.root, w),
             preferences: w.preferences.clone(),
             spaces: w.spaces.iter().map(|s| s.id.clone()).collect(),
             current: w.current.clone(),
@@ -163,6 +195,8 @@ impl Store {
             fs::write(&tmp, &index)?;
             fs::rename(tmp, self.root.join("spaces.toml"))?;
             self.index = index;
+            // The new list and its cleanup requests have been published together.
+            self.cleanup.schedule(&self.root, w);
         }
         self.icons.retain(|id, _| w.data.contains_key(id));
         self.last.retain(|id, _| w.data.contains_key(id));

@@ -85,6 +85,8 @@ pub struct BookmarkItem {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BookmarkFolder {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved: Option<crate::split::Group>,
     pub id: String,
     pub name: String,
     pub expanded: bool,
@@ -95,6 +97,21 @@ pub struct BookmarkFolder {
 pub enum BookmarkNode {
     Link(BookmarkItem),
     Folder(BookmarkFolder),
+}
+
+impl BookmarkFolder {
+    pub fn intact(&self) -> bool {
+        let Some(g) = &self.saved else { return false };
+        let ids = g.tree.ids();
+        (2..=4).contains(&ids.len())
+            && ids.len() == self.children.len()
+            && ids.contains(&g.focus)
+            && ids.contains(&g.anchor)
+            && self
+                .children
+                .iter()
+                .all(|c| matches!(c,BookmarkNode::Link(l) if ids.contains(&l.id)))
+    }
 }
 
 impl BookmarkNode {
@@ -179,12 +196,19 @@ pub struct TabLayout {
     pub pinned: Vec<String>,
     pub today: Vec<String>,
     pub active: String,
-    pub split: Option<(String, String)>,
+    #[serde(default)]
+    pub groups: Vec<crate::split::Group>,
+    #[serde(default, rename = "split", skip_serializing)]
+    pub legacy_pair: Option<(String, String)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ArchiveEntry {
     pub tab: Tab,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<crate::split::Group>,
+    #[serde(default)]
+    pub whole: bool,
     pub time_ms: u64,
     pub space_id: String,
 }
@@ -198,6 +222,9 @@ pub struct Placement {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Workspace {
+    // Only explicitly confirmed removals may schedule profile cleanup.
+    #[serde(skip)]
+    pub(crate) removed_spaces: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub preferences: Preferences,
     pub spaces: Vec<Space>,
@@ -254,12 +281,18 @@ impl Engine {
 pub struct Visit {
     pub title: String,
     pub url: String,
+    #[serde(default)]
+    pub time_ms: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SpaceData {
     #[serde(default)]
     pub disable_web_passwords: bool,
+    #[serde(default)]
+    pub ask_download: bool,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub site_zoom: HashMap<String, u16>,
     #[serde(default)]
     pub dark_exceptions: std::collections::BTreeSet<String>,
     #[serde(default)]
@@ -291,13 +324,48 @@ pub struct ExtensionState {
 }
 
 impl SpaceData {
+    pub fn zoom_for(&self, url: &str) -> f64 {
+        crate::sites::web_host(url)
+            .and_then(|host| self.site_zoom.get(&host))
+            .copied()
+            .unwrap_or(100) as f64
+            / 100.
+    }
+    pub fn remember_zoom(&mut self, url: &str, percent: u16) -> bool {
+        let Some(host) = crate::sites::web_host(url) else {
+            return false;
+        };
+        match percent {
+            100 => self.site_zoom.remove(&host).is_some(),
+            25..=500 => self.site_zoom.insert(host, percent) != Some(percent),
+            _ => false,
+        }
+    }
     pub fn record_visit(&mut self, url: String, title: String) {
         if crate::drag::link(&url).is_none() {
             return;
         }
-        self.visits.retain(|item| item.url != url);
-        self.visits.insert(0, Visit { url, title });
-        self.visits.truncate(500);
+        let time_ms = now_ms();
+        // Collapse a quick retry of the same document, but keep genuine revisits.
+        if let Some(last) = self.visits.first_mut()
+            && last.url == url
+            && time_ms.abs_diff(last.time_ms) < 30_000
+        {
+            last.time_ms = time_ms;
+            if !title.is_empty() {
+                last.title = title;
+            }
+            return;
+        }
+        self.visits.insert(
+            0,
+            Visit {
+                url,
+                title,
+                time_ms,
+            },
+        );
+        self.visits.truncate(crate::history::LIMIT);
     }
 
     // Old previews stored an empty list even before the user had seen the grid.
@@ -362,6 +430,7 @@ impl Workspace {
 
     fn empty() -> Self {
         Self {
+            removed_spaces: Default::default(),
             preferences: Preferences::default(),
             spaces: Vec::new(),
             private_tabs: None,
@@ -397,6 +466,7 @@ impl Workspace {
             true
         }
         self.next_seq = self.next_seq.max(source.next_seq);
+        changed |= sync(&mut self.removed_spaces, &source.removed_spaces);
         changed |= sync(&mut self.theme, &source.theme);
         let mut sleep_changed =
             self.preferences.performance.enabled != source.preferences.performance.enabled;
@@ -446,6 +516,8 @@ impl Workspace {
             changed |= sync(&mut to.visits, &from.visits);
             changed |= sync(&mut to.archive, &from.archive);
             changed |= sync(&mut to.downloads, &from.downloads);
+            changed |= sync(&mut to.ask_download, &from.ask_download);
+            changed |= sync(&mut to.site_zoom, &from.site_zoom);
             changed |= sync(&mut to.disable_web_passwords, &from.disable_web_passwords);
             if sync(&mut to.keep_awake, &from.keep_awake) {
                 sleep_changed = true;
@@ -472,6 +544,15 @@ impl Workspace {
             };
             let from = &other.data[&space.id];
             let to = self.data.get_mut(&space.id).unwrap();
+            space.layout.groups.extend(
+                src.layout
+                    .groups
+                    .iter()
+                    .filter(|g| {
+                        !closing || g.tree.ids().iter().all(|id| !src.layout.today.contains(id))
+                    })
+                    .cloned(),
+            );
             space.layout.pinned.extend_from_slice(&src.layout.pinned);
             to.folders.extend(from.folders.clone());
             to.tabs.extend(from.tabs.clone());
@@ -482,6 +563,10 @@ impl Workspace {
                             0,
                             ArchiveEntry {
                                 tab,
+                                group: src.layout.group(id).cloned(),
+                                whole: src.layout.group(id).is_some_and(|g| {
+                                    g.tree.ids().iter().all(|x| src.layout.today.contains(x))
+                                }),
                                 time_ms: now_ms(),
                                 space_id: space.id.clone(),
                             },
@@ -612,6 +697,21 @@ impl Workspace {
             .collect()
     }
 
+    pub fn tab_stops(&self) -> Vec<String> {
+        let layout = self.layout();
+        self.current_tab_ids()
+            .into_iter()
+            .filter_map(|id| {
+                if let Some(g) = layout.group(&id) {
+                    return (id == g.anchor).then(|| g.focus.clone());
+                }
+                self.tabs
+                    .get(&id)
+                    .is_some_and(|t| t.suspended_at.is_none())
+                    .then_some(id)
+            })
+            .collect()
+    }
     pub fn awake_tab_ids(&self) -> Vec<String> {
         self.current_tab_ids()
             .into_iter()
@@ -675,20 +775,23 @@ impl Workspace {
             tab.sleeping = false;
             tab.suspended_at = None;
         }
-        let folder_id = self.locate(id);
         let space = self.layout_mut();
-        if let Some((a, b)) = &mut space.split {
-            if a != id && b != id {
-                if *a == space.active {
-                    *a = id.to_string();
-                } else {
-                    *b = id.to_string();
-                }
-            }
-        } else if split && !space.active.is_empty() && space.active != id {
-            space.split = Some((space.active.clone(), id.to_string()));
+        if split && !space.active.is_empty() {
+            space.join(&space.active.clone(), id, crate::split::Edge::Right);
         }
         space.active = id.to_string();
+        let mut anchor = id.to_string();
+        if let Some(group) = space.current_mut() {
+            group.focus = id.to_owned();
+            anchor = group.anchor.clone();
+            for member in group.tree.ids() {
+                if let Some(tab) = self.tabs.get_mut(&member) {
+                    tab.sleeping = false;
+                    tab.suspended_at = None;
+                }
+            }
+        }
+        let folder_id = self.locate(&anchor);
         if let Some(fid) = folder_id {
             if let Some(folder) = self.folders.get_mut(&fid) {
                 folder.expanded = true;
@@ -760,34 +863,31 @@ impl Workspace {
 
     fn repair_selection(&mut self, preferred: Option<String>) {
         let ids: Vec<_> = self
-            .awake_tab_ids()
+            .current_tab_ids()
             .into_iter()
             .filter(|id| self.tabs.get(id).is_some_and(|t| !t.sleeping))
             .collect();
+        let awake = self.awake_tab_ids();
         let layout = self.layout_mut();
-        let previous = layout.split.clone();
-        if previous
-            .as_ref()
-            .is_some_and(|(a, b)| !ids.contains(a) || !ids.contains(b))
-        {
-            layout.split = None;
-        }
+        let previous = layout
+            .current_group()
+            .map(|g| g.tree.ids())
+            .unwrap_or_default();
+        layout.prune(|id| ids.iter().any(|i| i == id));
         if layout.active.is_empty() || ids.contains(&layout.active) {
             return;
         }
         let next = previous
             .into_iter()
-            .flat_map(|(a, b)| [a, b])
             .chain(preferred)
-            .find(|id| ids.contains(id))
-            .or_else(|| layout.today.first().filter(|id| ids.contains(id)).cloned())
-            .or_else(|| ids.first().cloned())
-            .unwrap_or_default();
-        layout.active = next.clone();
-        if let Some(fid) = self.locate(&next)
-            && let Some(folder) = self.folders.get_mut(&fid)
-        {
-            folder.expanded = true;
+            .find(|id| ids.contains(id) && awake.contains(id))
+            .or_else(|| layout.today.iter().find(|id| awake.contains(id)).cloned())
+            .or_else(|| ids.into_iter().find(|id| awake.contains(id)));
+        if let Some(id) = next {
+            let focus = layout.group(&id).map(|g| g.focus.clone()).unwrap_or(id);
+            self.activate(&focus, false);
+        } else {
+            layout.active.clear();
         }
     }
 
@@ -889,6 +989,14 @@ impl Workspace {
         self.repair_selection(neighbor);
     }
 
+    pub fn close_script_window(&mut self, id: &str) {
+        if self.tabs.get(id).is_some_and(|t| t.home.is_some()) {
+            self.close_page(id);
+        } else {
+            self.remove_tabs(&[id.to_owned()], false);
+        }
+    }
+
     pub fn close_page(&mut self, id: &str) {
         let is_pinned = self.tabs.get(id).and_then(|t| t.home.as_ref()).is_some();
         if !is_pinned {
@@ -983,10 +1091,13 @@ impl Workspace {
                 && archive
                 && !self.is_private()
             {
+                let group = self.layout().group(id).cloned();
                 self.archive.insert(
                     0,
                     ArchiveEntry {
                         tab,
+                        group,
+                        whole: false,
                         time_ms: now_ms(),
                         space_id: current_space_id.clone(),
                     },
@@ -995,6 +1106,17 @@ impl Workspace {
         }
         self.archive.truncate(150);
         self.repair_selection(neighbor);
+    }
+
+    pub(crate) fn finish_group_close(&mut self, space: &str, group: crate::split::Group) {
+        if let Some(data) = self.data.get_mut(space) {
+            for entry in &mut data.archive {
+                if group.tree.contains(&entry.tab.id) {
+                    entry.group = Some(group.clone());
+                    entry.whole = true;
+                }
+            }
+        }
     }
 
     pub fn restore_tab(&mut self, id: Option<&str>) {
@@ -1008,27 +1130,91 @@ impl Workspace {
             },
             None => 0,
         };
-        let mut tab = self.archive.remove(idx).tab;
-        tab.home = None;
-        tab.sleeping = false;
-        tab.suspended_at = None;
-        let tab_id = tab.id.clone();
-        self.tabs.insert(tab_id.clone(), tab);
-        self.layout_mut().today.insert(0, tab_id.clone());
-        self.activate(&tab_id, false);
+        let entry = self.archive.remove(idx);
+        let mut target = entry.tab.id.clone();
+        let group = entry.group;
+        let mut tabs = vec![entry.tab];
+        if entry.whole
+            && let Some(g) = &group
+        {
+            for member in g.tree.ids() {
+                if let Some(i) = self
+                    .archive
+                    .iter()
+                    .position(|e| e.whole && e.tab.id == member && e.group.as_ref() == Some(g))
+                {
+                    tabs.push(self.archive.remove(i).tab);
+                }
+            }
+        }
+        for mut tab in tabs {
+            tab.home = None;
+            tab.sleeping = false;
+            tab.suspended_at = None;
+            self.layout_mut().today.insert(0, tab.id.clone());
+            self.tabs.insert(tab.id.clone(), tab);
+        }
+        if let Some(mut g) = group {
+            let members = g.tree.ids();
+            // Reattach only if the surviving panes still form the original subtree.
+            // An undo must never silently replace a layout created in the meantime.
+            let mut survivors = g.tree.clone();
+            let present = survivors.retain_members(|id| id != target);
+            let unchanged = if entry.whole {
+                members.iter().all(|id| self.layout().group(id).is_none())
+            } else if present && !matches!(survivors, crate::split::Tree::Page(_)) {
+                self.layout()
+                    .group(&survivors.ids()[0])
+                    .is_some_and(|old| old.tree == survivors)
+            } else {
+                members.iter().all(|id| self.layout().group(id).is_none())
+            };
+            if unchanged
+                && (2..=4).contains(&members.len())
+                && members.iter().all(|id| self.tabs.contains_key(id))
+            {
+                for id in &members {
+                    self.layout_mut().ungroup(id);
+                }
+                if entry.whole && members.contains(&g.focus) {
+                    target = g.focus.clone();
+                }
+                g.solo = false;
+                self.layout_mut().groups.push(g);
+            }
+        }
+        self.activate(&target, false);
+    }
+
+    pub fn move_group(&mut self, id: &str, to: Placement) {
+        let Some(g) = self.layout().group(id) else {
+            return self.move_item(id, to);
+        };
+        let mut ids = g.tree.ids();
+        if let Some(i) = ids.iter().position(|x| x == &g.anchor) {
+            ids.swap(0, i);
+        }
+        let mut dest = to;
+        for member in ids {
+            self.move_item(&member, dest.clone());
+            let list = match dest.list.as_str() {
+                "today" => &self.layout().today,
+                "pinned" => &self.layout().pinned,
+                _ => match self.folders.get(&dest.list) {
+                    Some(f) => &f.items,
+                    None => return,
+                },
+            };
+            dest.index = list.iter().position(|x| x == &member).map(|i| i + 1);
+        }
     }
 
     pub fn remove_current_space(&mut self) {
-        if self.spaces.len() < 2 {
+        if self.spaces.len() < 2 || self.downloads.iter().any(|d| d.active()) {
             return;
         }
-        let ids = self.current_tab_ids();
-        self.close_tabs(&ids);
-        let folder_ids: Vec<String> = self.layout().pinned.clone();
-        for fid in folder_ids {
-            self.folders.remove(&fid);
-        }
         let cur = self.current.clone();
+        self.removed_spaces.insert(cur.clone());
         self.data.remove(&cur);
         self.spaces.retain(|s| s.id != cur);
         self.current = self.spaces[0].id.clone();
@@ -1080,9 +1266,104 @@ impl Workspace {
         find_bookmark_parent_recursive(&self.bookmarks, "bm-root", id)
     }
 
+    pub fn save_group(&mut self, target: Option<&str>) -> Option<String> {
+        if self.is_private() {
+            return None;
+        }
+        let mut g = self.layout().current_group()?.clone();
+        let ids = g.tree.ids();
+        let mut links = vec![];
+        for id in &ids {
+            let key = self.uid("bm");
+            let t = self.tabs.get(id)?;
+            links.push(BookmarkNode::Link(BookmarkItem {
+                id: key,
+                title: t.title(),
+                url: t.url().to_string(),
+            }));
+        }
+        let folder = if let Some(id) = target {
+            let f = self.find_bookmark_folder(id)?;
+            // Never overwrite a folder to which the user has added other bookmarks.
+            if !f.intact() {
+                return None;
+            }
+            id.to_owned()
+        } else {
+            let title = self.active_tab()?.title();
+            self.create_bookmark_folder(format!("{} · {} 页", title, ids.len()), "bm-root")
+        };
+        let f = find_bookmark_folder_mut(&mut self.bookmarks, &folder)?;
+        let remap = |v: &mut String| {
+            if let Some(i) = ids.iter().position(|id| v == id) {
+                *v = links[i].id().into();
+            }
+        };
+        g.tree.edit(&mut |id| remap(id));
+        remap(&mut g.focus);
+        remap(&mut g.anchor);
+        g.solo = false;
+        f.saved = Some(g);
+        f.expanded = false;
+        f.children = links;
+        Some(folder)
+    }
+
+    pub fn open_group(&mut self, folder: &str) -> Vec<(String, String)> {
+        let Some(f) = self.find_bookmark_folder(folder).cloned() else {
+            return vec![];
+        };
+        let links: Vec<_> = f
+            .children
+            .iter()
+            .filter_map(|n| {
+                if let BookmarkNode::Link(l) = n {
+                    Some(l)
+                } else {
+                    None
+                }
+            })
+            .take(4)
+            .collect();
+        if links.len() < 2 {
+            return vec![];
+        }
+        let pages = links
+            .iter()
+            .map(|link| {
+                let id = self.open_tab(link.url.clone(), "today", false, Some(link.title.clone()));
+                (id, link.url.clone())
+            })
+            .collect::<Vec<_>>();
+        let ids = pages.iter().map(|p| p.0.clone()).collect::<Vec<_>>();
+        let group = if f.intact() {
+            let mut g = f.saved.unwrap();
+            let remap = |v: &mut String| {
+                if let Some(i) = links.iter().position(|l| l.id == *v) {
+                    *v = ids[i].clone();
+                }
+            };
+            g.tree.edit(&mut |id| remap(id));
+            remap(&mut g.focus);
+            remap(&mut g.anchor);
+            g
+        } else {
+            crate::split::Group::new(
+                crate::split::Tree::template(&ids, if ids.len() == 4 { 4 } else { 0 }),
+                ids[0].clone(),
+                ids[0].clone(),
+            )
+        };
+        let focus = group.focus.clone();
+        self.layout_mut().groups.push(group);
+        self.activate(&focus, false);
+        pages
+    }
+
     pub fn create_bookmark_folder(&mut self, name: String, parent_id: &str) -> String {
         let id = self.uid("bmf");
         let folder = BookmarkNode::Folder(BookmarkFolder {
+            saved: None,
             id: id.clone(),
             name,
             expanded: true,
@@ -1512,7 +1793,11 @@ mod window_tests {
         assert!(!a.can_transfer(&two, &Workspace::private()));
         a.transfer_tab(&two, &mut b);
         assert_eq!(a.layout().active, one);
-        assert!(a.layout().split.is_none() && a.archive.is_empty() && !a.tabs.contains_key(&two));
+        assert!(
+            a.layout().current_group().is_none()
+                && a.archive.is_empty()
+                && !a.tabs.contains_key(&two)
+        );
         assert_eq!(b.current, a.current);
         assert_eq!(b.layout().active, two);
         assert_eq!(b.locate(&two).as_deref(), Some("pinned"));
@@ -1542,12 +1827,12 @@ mod window_tests {
         assert!(private.disable_web_passwords);
         let first = private.open_tab("https://private.test/1".into(), "today", false, None);
         let second = private.open_tab("https://private.test/2".into(), "today", true, None);
-        assert!(private.layout().split.is_some());
+        assert!(private.layout().current_group().is_some());
         normal.include_tabs(&private, false);
         assert_eq!(normal.tabs.len(), 1);
         private.close_page(&second);
         assert_eq!(private.layout().active, first);
-        assert!(private.layout().split.is_none());
+        assert!(private.layout().current_group().is_none());
         private.close_page(&first);
         assert!(private.archive.is_empty() && private.tabs.is_empty());
         let tmp = tempfile::tempdir()?;

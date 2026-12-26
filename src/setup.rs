@@ -7,6 +7,7 @@ use crate::{
 use gpui::{AnyElement, Div, FontWeight, img, rgb, svg};
 use std::time::Instant;
 mod about;
+mod data;
 mod extensions;
 mod passwords;
 mod performance;
@@ -33,7 +34,7 @@ pub struct Setup {
     message: String,
     result: String,
     token: u64,
-    confirm: bool,
+    data: data::DataPage,
 }
 impl Setup {
     fn step_name(&self, n: usize) -> &'static str {
@@ -161,10 +162,10 @@ fn browser_icon(name: &str, sz: f32, fg: gpui::Hsla) -> AnyElement {
         _ => ui_icon("icons/ui/globe-2.svg", sz, fg).into_any_element(),
     }
 }
-fn row() -> Div {
+pub(crate) fn row() -> Div {
     div().flex().items_center().gap(px(8.))
 }
-fn column() -> Div {
+pub(crate) fn column() -> Div {
     div().flex().flex_col().gap(px(12.))
 }
 fn title(s: impl Into<String>) -> Div {
@@ -173,10 +174,10 @@ fn title(s: impl Into<String>) -> Div {
         .text_size(px(25.))
         .child(s.into())
 }
-fn note(s: impl Into<String>, t: &Theme) -> Div {
+pub(crate) fn note(s: impl Into<String>, t: &Theme) -> Div {
     div().text_size(px(13.)).text_color(t.muted).child(s.into())
 }
-fn button(
+pub(crate) fn button(
     label: impl Into<String>,
     selected: bool,
     t: &Theme,
@@ -253,7 +254,7 @@ impl MugiApp {
         self.setup.drawer = None;
         self.setup.tab = 0;
         self.setup.passwords = None;
-        self.setup.confirm = false;
+        self.setup.data.reset();
         self.panel = Some(Panel::Settings);
         cx.notify();
     }
@@ -918,7 +919,10 @@ impl MugiApp {
                             a.scan_sources(cx);
                         }
                         a.setup.tab = i;
-                        a.setup.confirm = false;
+                        a.setup.data.reset();
+                        if i == 3 {
+                            a.download_folder(None, cx);
+                        }
                         cx.notify();
                     })),
             )
@@ -1010,42 +1014,7 @@ impl MugiApp {
             2 => self.default_view(t, w, cx),
             4 => self.passwords_view(t, cx),
             5 => self.extension_settings(t, cx),
-            _ => column()
-                .child(note(
-                    format!(
-                        "仅清理「{}」的本地记录，保留文件和正在进行的下载。",
-                        self.workspace.current_space().name
-                    ),
-                    t,
-                ))
-                .child(button("打开下载管理", false, t, cx, |a, w, cx| {
-                    a.open_activity(false, w, cx)
-                }))
-                .child(button(
-                    if self.setup.confirm {
-                        "再次点击确认清除"
-                    } else {
-                        "清除历史和已结束的下载记录"
-                    },
-                    false,
-                    t,
-                    cx,
-                    |a, _, _| {
-                        if a.setup.confirm {
-                            a.workspace.visits.clear();
-                            a.workspace.downloads.retain(|d| d.active());
-                        }
-                        a.setup.confirm ^= true;
-                    },
-                ))
-                .child(note(
-                    format!(
-                        "历史 {} 条  ·  下载 {} 条",
-                        self.workspace.visits.len(),
-                        self.workspace.downloads.len()
-                    ),
-                    t,
-                )),
+            _ => self.data_view(t, cx),
         };
         let pad = if compact { 12. } else { 24. };
         div()
