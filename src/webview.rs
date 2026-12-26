@@ -45,7 +45,7 @@ impl Colors {
                 let _ = profile.SetPreferredColorScheme(scheme);
             }
             if let Ok(c) = controller.cast::<ICoreWebView2Controller2>() {
-                let shade = if self.dark { 28 } else { 255 };
+                let shade = if self.adaptive { 28 } else { 255 };
                 let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
                     A: 255,
                     R: shade,
@@ -56,7 +56,7 @@ impl Colors {
             let params = if self.adaptive {
                 w!(r#"{"enabled":true}"#)
             } else {
-                w!("{}")
+                w!(r#"{"enabled":false}"#)
             };
             let _ = view.CallDevToolsProtocolMethod(
                 w!("Emulation.setAutoDarkModeOverride"),
@@ -117,6 +117,8 @@ pub enum Event {
     Changed,
     Favicon(String, Vec<u8>),
     Playing(bool),
+    SleepChecked(std::time::Instant, bool),
+    Suspended(std::time::Instant, bool),
     LinkDrag(bool),
     Media(crate::activity::Media),
     Fullscreen(bool),
@@ -280,6 +282,8 @@ fn observe_activity(view: &ICoreWebView2, tx: async_channel::Sender<Event>) {
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::create(Box::new(|_, _| Ok(())));
         let _ = view.AddScriptToExecuteOnDocumentCreated(
             &HSTRING::from(concat!(
+                include_str!("idle.js"),
+                "\n",
                 include_str!("media.js"),
                 "\n",
                 include_str!("link_drag.js")
@@ -1540,6 +1544,17 @@ impl WebViewHost {
     pub fn child_hwnd(&self) -> HWND {
         self.inner.borrow().child
     }
+    pub fn reparent(&self, parent: HWND) -> Result<()> {
+        // The controller stays attached to its original container HWND.
+        unsafe {
+            SetParent(self.child_hwnd(), Some(parent))?;
+        }
+        let mut state = self.inner.borrow_mut();
+        state.parent = parent;
+        state.parent_screen = None;
+        Ok(())
+    }
+
     pub fn parent_hwnd(&self) -> HWND {
         self.inner.borrow().parent
     }

@@ -226,13 +226,21 @@ impl MugiApp {
                     // Center address pill
                     .child(
                         div()
-                            .when(m.narrow, |d| d.flex_1().min_w_0().flex().justify_center())
+                            .when(m.narrow, |d| {
+                                d.flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .flex()
+                                    .items_center()
+                                    .child(drag_spacer().min_w(px(12.)))
+                            })
                             .child(
                                 div()
                                     .w(px(address_w))
                                     .max_w_full()
                                     .child(self.render_address_bar(true, false, m, theme, cx)),
-                            ),
+                            )
+                            .when(m.narrow, |d| d.child(drag_spacer().min_w(px(12.)))),
                     )
                     // Right end-tools + drag spacer
                     .child(
@@ -342,13 +350,7 @@ impl MugiApp {
                     .when(show_name, |d| d.child("无痕浏览"))
             })
             .when(show_name && !self.workspace.is_private(), |d| {
-                d.child(
-                    gpui::svg()
-                        .path("icons/mugi-wordmark.svg")
-                        .w(px(72.))
-                        .h(px(28.))
-                        .text_color(ink),
-                )
+                d.child(crate::wordmarks::render(ink, cx))
             })
             .when(!show_name && !self.workspace.is_private(), |d| {
                 d.child(mugi_mark(icon_size, ink))

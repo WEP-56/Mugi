@@ -16,6 +16,9 @@ pub struct Page {
     pub media: Option<crate::activity::Media>,
     pub favicon: Option<(String, std::sync::Arc<gpui::Image>)>,
     pub generation: u64,
+    pub idle: crate::performance::Idle,
+    events: async_channel::Receiver<Event>,
+    listener: Option<gpui::Task<()>>,
 }
 
 pub type Markers = Rc<RefCell<Vec<(Bounds<Pixels>, f32, [u8; 3])>>>;
@@ -292,9 +295,17 @@ impl MugiApp {
                             .split
                             .as_ref()
                             .is_some_and(|(a, b)| a == id || b == id));
+            if p.idle.suspended
+                && self.workspace.data[&p.space].tabs[id]
+                    .suspended_at
+                    .is_none()
+            {
+                p.wake();
+            }
             if p.visible && !visible {
                 let _ = p.host.set_visible(false);
                 p.visible = false;
+                p.idle = Default::default();
             }
             true
         });
@@ -334,8 +345,7 @@ impl MugiApp {
             host.set_muted(true)?;
         }
         let events = host.subscribe();
-        self.generation += 1;
-        let generation = self.generation;
+
         self.live.insert(
             id.clone(),
             Page {
@@ -348,10 +358,24 @@ impl MugiApp {
                 media: None,
                 favicon: None,
                 failed: false,
-                generation,
+                generation: 0,
+                idle: Default::default(),
+                events,
+                listener: None,
             },
         );
-        cx.spawn_in(window, async move |weak, cx| {
+        self.listen_page(id, window, cx);
+        Ok(())
+    }
+
+    // Keep the WebView callbacks and their queue alive when changing windows.
+    pub fn listen_page(&mut self, id: String, window: &Window, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        let page = self.live.get_mut(&id).unwrap();
+        page.generation = generation;
+        let events = page.events.clone();
+        page.listener = Some(cx.spawn_in(window, async move |weak, cx| {
             while let Ok(event) = events.recv().await {
                 if weak
                     .update_in(cx, |this, window, cx| {
@@ -421,6 +445,10 @@ impl MugiApp {
                                 this.activate_pane(&id, cx);
                                 this.open_extension(i, command, window, cx);
                             }
+                            event @ (Event::SleepChecked(..) | Event::Suspended(..)) => {
+                                this.sleep_event(&id, event, cx);
+                                return;
+                            }
                             Event::Media(media) => {
                                 page.media = media.present.then_some(media);
                             }
@@ -449,6 +477,15 @@ impl MugiApp {
                             Event::Loading(loading) => {
                                 page.loading = loading;
                                 if loading {
+                                    page.wake();
+                                    if let Some(tab) = this
+                                        .workspace
+                                        .data
+                                        .get_mut(&page.space)
+                                        .and_then(|d| d.tabs.get_mut(&id))
+                                    {
+                                        tab.suspended_at = None;
+                                    }
                                     this.dismiss_for_page(&id, cx);
                                 }
                             }
@@ -547,9 +584,7 @@ impl MugiApp {
                     break;
                 }
             }
-        })
-        .detach();
-        Ok(())
+        }));
     }
 
     pub fn web_surface(
@@ -623,6 +658,7 @@ impl MugiApp {
                 .into_any_element();
         };
         if !page.visible {
+            page.wake();
             let _ = page.host.set_visible(true);
             page.visible = true;
         }

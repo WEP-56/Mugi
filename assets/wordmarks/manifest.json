@@ -1,0 +1,1058 @@
+{
+  "schema": 1,
+  "canvas": {
+    "width": 72,
+    "height": 28,
+    "viewBox": [
+      0,
+      0,
+      72,
+      28
+    ]
+  },
+  "ink": {
+    "light": "#171717",
+    "dark": "#F2F2F2"
+  },
+  "base": "original.svg",
+  "variants": [
+    {
+      "id": "spring-festival",
+      "name": "春节",
+      "group": "china",
+      "light": "svg/light/spring-festival.svg",
+      "dark": "svg/dark/spring-festival.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/spring-festival/01.svg",
+          "tint": "#A42C35"
+        },
+        {
+          "asset": "gpui-overlays/spring-festival/02.svg",
+          "tint": "#D84442"
+        },
+        {
+          "asset": "gpui-overlays/spring-festival/03.svg",
+          "tint": "#F4C677"
+        }
+      ],
+      "design": "M 的颈部被红围巾包住，金色细边，短尾垂下，字形不动。"
+    },
+    {
+      "id": "lantern-festival",
+      "name": "元宵节",
+      "group": "china",
+      "light": "svg/light/lantern-festival.svg",
+      "dark": "svg/dark/lantern-festival.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/lantern-festival/01.svg",
+          "tint": "#B77A33"
+        },
+        {
+          "asset": "gpui-overlays/lantern-festival/02.svg",
+          "tint": "#D84B43"
+        },
+        {
+          "asset": "gpui-overlays/lantern-festival/03.svg",
+          "tint": "#F0BE65"
+        }
+      ],
+      "design": "由 M 耳尖引出细短挑绳，圆宫灯有金色筋骨与流苏。"
+    },
+    {
+      "id": "qingming",
+      "name": "清明",
+      "group": "china",
+      "light": "svg/light/qingming.svg",
+      "dark": "svg/dark/qingming.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/qingming/01.svg",
+          "tint": "#567A64"
+        },
+        {
+          "asset": "gpui-overlays/qingming/02.svg",
+          "tint": "#89A787"
+        }
+      ],
+      "design": "安静垂柳，从耳尖探出，用低饱和青绿，不作热闹庆祝。"
+    },
+    {
+      "id": "dragon-boat",
+      "name": "端午",
+      "group": "china",
+      "light": "svg/light/dragon-boat.svg",
+      "dark": "svg/dark/dragon-boat.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/dragon-boat/01.svg",
+          "tint": "#436B51"
+        },
+        {
+          "asset": "gpui-overlays/dragon-boat/02.svg",
+          "tint": "#7E9E62"
+        },
+        {
+          "asset": "gpui-overlays/dragon-boat/03.svg",
+          "tint": "#F0D6A1"
+        }
+      ],
+      "design": "小粽子斜靠 u 的顶部，竹叶两色分面、米色束绳。"
+    },
+    {
+      "id": "qixi",
+      "name": "七夕",
+      "group": "china",
+      "light": "svg/light/qixi.svg",
+      "dark": "svg/dark/qixi.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/qixi/01.svg",
+          "tint": "#DCA561"
+        },
+        {
+          "asset": "gpui-overlays/qixi/02.svg",
+          "tint": "#D77886"
+        }
+      ],
+      "design": "一枚小星和手绘爱心，由细小弧形星轨连接，留白充分。"
+    },
+    {
+      "id": "mid-autumn",
+      "name": "中秋",
+      "group": "china",
+      "light": "svg/light/mid-autumn.svg",
+      "dark": "svg/dark/mid-autumn.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/mid-autumn/01.svg",
+          "tint": "#DCAC55"
+        },
+        {
+          "asset": "gpui-overlays/mid-autumn/02.svg",
+          "tint": "#B87856"
+        },
+        {
+          "asset": "gpui-overlays/mid-autumn/03.svg",
+          "tint": "#F5E6CB"
+        },
+        {
+          "asset": "gpui-overlays/mid-autumn/04.svg",
+          "tint": "#B87856"
+        }
+      ],
+      "design": "金黄满月与从 g 上探头的小玉兔，圆实剪影。"
+    },
+    {
+      "id": "double-ninth",
+      "name": "重阳",
+      "group": "china",
+      "light": "svg/light/double-ninth.svg",
+      "dark": "svg/dark/double-ninth.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/double-ninth/01.svg",
+          "tint": "#668266"
+        },
+        {
+          "asset": "gpui-overlays/double-ninth/02.svg",
+          "tint": "#E6B447"
+        },
+        {
+          "asset": "gpui-overlays/double-ninth/03.svg",
+          "tint": "#B77B39"
+        }
+      ],
+      "design": "六瓣秋菊别在 u 上，叶和花都通过饱满色块表达。"
+    },
+    {
+      "id": "winter-solstice",
+      "name": "冬至",
+      "group": "china",
+      "light": "svg/light/winter-solstice.svg",
+      "dark": "svg/dark/winter-solstice.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/winter-solstice/01.svg",
+          "tint": "#B88A72"
+        },
+        {
+          "asset": "gpui-overlays/winter-solstice/02.svg",
+          "tint": "#F0DDC1"
+        },
+        {
+          "asset": "gpui-overlays/winter-solstice/03.svg",
+          "tint": "#B88A72"
+        }
+      ],
+      "design": "圆润有褶的饺子，暖色轮廓保证明暗两种背景可辨。"
+    },
+    {
+      "id": "china-national-day",
+      "name": "国庆",
+      "group": "china",
+      "light": "svg/light/china-national-day.svg",
+      "dark": "svg/dark/china-national-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/china-national-day/01.svg",
+          "tint": "#C23E40"
+        },
+        {
+          "asset": "gpui-overlays/china-national-day/02.svg",
+          "tint": "#F1C76A"
+        }
+      ],
+      "design": "耳尖的小红色飘带与一颗金星，非旗帜缩略图，识别清楚。"
+    },
+    {
+      "id": "little-new-year",
+      "name": "小年",
+      "group": "china",
+      "light": "svg/light/little-new-year.svg",
+      "dark": "svg/dark/little-new-year.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/little-new-year/01.svg",
+          "tint": "#BF8954"
+        },
+        {
+          "asset": "gpui-overlays/little-new-year/02.svg",
+          "tint": "#F1D09C"
+        }
+      ],
+      "design": "小年祭灶糖瓜，琥珀暖糖色和饱满纹理；民俗可按北方腊月二十三、南方腊月二十四选择。"
+    },
+    {
+      "id": "christmas",
+      "name": "圣诞节",
+      "group": "global",
+      "light": "svg/light/christmas.svg",
+      "dark": "svg/dark/christmas.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/christmas/01.svg",
+          "tint": "#D94C4F"
+        },
+        {
+          "asset": "gpui-overlays/christmas/02.svg",
+          "tint": "#FFF5E7"
+        }
+      ],
+      "design": "斜戴在M左耳的红帽，白绒边与圆球"
+    },
+    {
+      "id": "new-year",
+      "name": "元旦",
+      "group": "global",
+      "light": "svg/light/new-year.svg",
+      "dark": "svg/dark/new-year.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/new-year/01.svg",
+          "tint": "#EDB44F"
+        },
+        {
+          "asset": "gpui-overlays/new-year/02.svg",
+          "tint": "#D86D78"
+        }
+      ],
+      "design": "g顶的小礼帽和星光"
+    },
+    {
+      "id": "valentines",
+      "name": "情人节",
+      "group": "global",
+      "light": "svg/light/valentines.svg",
+      "dark": "svg/dark/valentines.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/valentines/01.svg",
+          "tint": "#E66A86"
+        },
+        {
+          "asset": "gpui-overlays/valentines/02.svg",
+          "tint": "#F9C4CF"
+        }
+      ],
+      "design": "戴在u中间的粉色爱心"
+    },
+    {
+      "id": "easter",
+      "name": "复活节",
+      "group": "global",
+      "light": "svg/light/easter.svg",
+      "dark": "svg/dark/easter.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/easter/01.svg",
+          "tint": "#B9ADD8"
+        },
+        {
+          "asset": "gpui-overlays/easter/02.svg",
+          "tint": "#F2BCD0"
+        }
+      ],
+      "design": "g顶软紫兔耳，粉色耳心"
+    },
+    {
+      "id": "halloween",
+      "name": "万圣节",
+      "group": "global",
+      "light": "svg/light/halloween.svg",
+      "dark": "svg/dark/halloween.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/halloween/01.svg",
+          "tint": "#7960A4"
+        },
+        {
+          "asset": "gpui-overlays/halloween/02.svg",
+          "tint": "#E7A250"
+        }
+      ],
+      "design": "u顶紫色魔女帽带橙色缎带"
+    },
+    {
+      "id": "st-patricks",
+      "name": "圣帕特里克节",
+      "group": "global",
+      "light": "svg/light/st-patricks.svg",
+      "dark": "svg/dark/st-patricks.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/st-patricks/01.svg",
+          "tint": "#4E976B"
+        },
+        {
+          "asset": "gpui-overlays/st-patricks/02.svg",
+          "tint": "#283F31"
+        },
+        {
+          "asset": "gpui-overlays/st-patricks/03.svg",
+          "tint": "#F1C65A"
+        }
+      ],
+      "design": "绿礼帽配深色帽带/金扣"
+    },
+    {
+      "id": "thanksgiving",
+      "name": "感恩节",
+      "group": "global",
+      "light": "svg/light/thanksgiving.svg",
+      "dark": "svg/dark/thanksgiving.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/thanksgiving/01.svg",
+          "tint": "#CA7754"
+        },
+        {
+          "asset": "gpui-overlays/thanksgiving/02.svg",
+          "tint": "#E7B85D"
+        },
+        {
+          "asset": "gpui-overlays/thanksgiving/03.svg",
+          "tint": "#805443"
+        }
+      ],
+      "design": "g顶的秋色火鸡小装扮"
+    },
+    {
+      "id": "april-fools",
+      "name": "愚人节",
+      "group": "global",
+      "light": "svg/light/april-fools.svg",
+      "dark": "svg/dark/april-fools.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/april-fools/01.svg",
+          "tint": "#866ABE"
+        },
+        {
+          "asset": "gpui-overlays/april-fools/02.svg",
+          "tint": "#D56A81"
+        },
+        {
+          "asset": "gpui-overlays/april-fools/03.svg",
+          "tint": "#EDBF58"
+        }
+      ],
+      "design": "u顶双色小丑帽和铃铛"
+    },
+    {
+      "id": "world-cat-day",
+      "name": "国际猫咪日",
+      "group": "global",
+      "light": "svg/light/world-cat-day.svg",
+      "dark": "svg/dark/world-cat-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/world-cat-day/01.svg",
+          "tint": "#6EAAB1"
+        },
+        {
+          "asset": "gpui-overlays/world-cat-day/02.svg",
+          "tint": "#E9B94E"
+        },
+        {
+          "asset": "gpui-overlays/world-cat-day/03.svg",
+          "tint": "#896A31"
+        }
+      ],
+      "design": "猫耳M戴青色项圈与金色铃铛，呼应Gumi"
+    },
+    {
+      "id": "mothers-day",
+      "name": "母亲节",
+      "group": "global",
+      "light": "svg/light/mothers-day.svg",
+      "dark": "svg/dark/mothers-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/mothers-day/01.svg",
+          "tint": "#D88EA6"
+        },
+        {
+          "asset": "gpui-overlays/mothers-day/02.svg",
+          "tint": "#F5D3A1"
+        }
+      ],
+      "design": "u顶的柔粉小花，暖色花心"
+    },
+    {
+      "id": "fathers-day",
+      "name": "父亲节",
+      "group": "global",
+      "light": "svg/light/fathers-day.svg",
+      "dark": "svg/dark/fathers-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/fathers-day/01.svg",
+          "tint": "#6F86B5"
+        },
+        {
+          "asset": "gpui-overlays/fathers-day/02.svg",
+          "tint": "#A2B7D8"
+        }
+      ],
+      "design": "猫耳M领口的蓝色领结"
+    },
+    {
+      "id": "womens-day",
+      "name": "国际妇女节",
+      "group": "global",
+      "light": "svg/light/womens-day.svg",
+      "dark": "svg/dark/womens-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/womens-day/01.svg",
+          "tint": "#9D74C0"
+        }
+      ],
+      "design": "u顶的紫色平等符号别针"
+    },
+    {
+      "id": "earth-day",
+      "name": "世界地球日",
+      "group": "global",
+      "light": "svg/light/earth-day.svg",
+      "dark": "svg/dark/earth-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/earth-day/01.svg",
+          "tint": "#6CA6D0"
+        },
+        {
+          "asset": "gpui-overlays/earth-day/02.svg",
+          "tint": "#6EAE77"
+        },
+        {
+          "asset": "gpui-overlays/earth-day/03.svg",
+          "tint": "#BDE0EA"
+        }
+      ],
+      "design": "g顶的蓝绿色地球小帽"
+    },
+    {
+      "id": "may-day",
+      "name": "劳动节",
+      "group": "global",
+      "light": "svg/light/may-day.svg",
+      "dark": "svg/dark/may-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/may-day/01.svg",
+          "tint": "#E8B74B"
+        },
+        {
+          "asset": "gpui-overlays/may-day/02.svg",
+          "tint": "#F7D889"
+        },
+        {
+          "asset": "gpui-overlays/may-day/03.svg",
+          "tint": "#C98F35"
+        }
+      ],
+      "design": "u顶工装黄帽，致敬劳动者"
+    },
+    {
+      "id": "childrens-day",
+      "name": "儿童节",
+      "group": "global",
+      "light": "svg/light/childrens-day.svg",
+      "dark": "svg/dark/childrens-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/childrens-day/01.svg",
+          "tint": "#68B9AA"
+        },
+        {
+          "asset": "gpui-overlays/childrens-day/02.svg",
+          "tint": "#EE8B83"
+        },
+        {
+          "asset": "gpui-overlays/childrens-day/03.svg",
+          "tint": "#F5CA60"
+        }
+      ],
+      "design": "g顶的小彩色螺旋桨童帽"
+    },
+    {
+      "id": "holi",
+      "name": "Holi · 胡里节",
+      "group": "world",
+      "light": "svg/light/holi.svg",
+      "dark": "svg/dark/holi.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/holi/01.svg",
+          "tint": "#E74C91"
+        },
+        {
+          "asset": "gpui-overlays/holi/02.svg",
+          "tint": "#E9A331"
+        },
+        {
+          "asset": "gpui-overlays/holi/03.svg",
+          "tint": "#28A89D"
+        }
+      ],
+      "design": "Powder puffs sit immediately above u/g, confetti stays sparse."
+    },
+    {
+      "id": "diwali",
+      "name": "Diwali · 排灯节",
+      "group": "world",
+      "light": "svg/light/diwali.svg",
+      "dark": "svg/dark/diwali.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/diwali/01.svg",
+          "tint": "#B86A42"
+        },
+        {
+          "asset": "gpui-overlays/diwali/02.svg",
+          "tint": "#E26D32"
+        },
+        {
+          "asset": "gpui-overlays/diwali/03.svg",
+          "tint": "#F2BC4B"
+        }
+      ],
+      "design": "A diya sits on the u shoulder; flame reads at tiny size."
+    },
+    {
+      "id": "eid-al-fitr",
+      "name": "Eid al-Fitr · 开斋节",
+      "group": "world",
+      "light": "svg/light/eid-al-fitr.svg",
+      "dark": "svg/dark/eid-al-fitr.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/eid-al-fitr/01.svg",
+          "tint": "#C9953A"
+        }
+      ],
+      "design": "Moon and star nest above the g, respectful festive symbol."
+    },
+    {
+      "id": "eid-al-adha",
+      "name": "Eid al-Adha · 古尔邦节",
+      "group": "world",
+      "light": "svg/light/eid-al-adha.svg",
+      "dark": "svg/dark/eid-al-adha.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/eid-al-adha/01.svg",
+          "tint": "#388E82"
+        },
+        {
+          "asset": "gpui-overlays/eid-al-adha/02.svg",
+          "tint": "#E5B24B"
+        }
+      ],
+      "design": "Festive lantern, small crescent; no sacred text or caricature."
+    },
+    {
+      "id": "hanukkah",
+      "name": "Hanukkah · 光明节",
+      "group": "world",
+      "light": "svg/light/hanukkah.svg",
+      "dark": "svg/dark/hanukkah.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/hanukkah/01.svg",
+          "tint": "#527DC4"
+        },
+        {
+          "asset": "gpui-overlays/hanukkah/02.svg",
+          "tint": "#E8AE40"
+        }
+      ],
+      "design": "Nine lights with raised central shamash; stylized safe miniature."
+    },
+    {
+      "id": "hanami",
+      "name": "Hanami · 樱花季",
+      "group": "world",
+      "light": "svg/light/hanami.svg",
+      "dark": "svg/dark/hanami.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/hanami/01.svg",
+          "tint": "#DE86AA"
+        },
+        {
+          "asset": "gpui-overlays/hanami/02.svg",
+          "tint": "#C15380"
+        }
+      ],
+      "design": "Plum-pink petal cluster and one tiny drifting petal."
+    },
+    {
+      "id": "tanabata",
+      "name": "Tanabata · 日本七夕",
+      "group": "world",
+      "light": "svg/light/tanabata.svg",
+      "dark": "svg/dark/tanabata.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/tanabata/01.svg",
+          "tint": "#E5A63B"
+        },
+        {
+          "asset": "gpui-overlays/tanabata/02.svg",
+          "tint": "#6C9F96"
+        },
+        {
+          "asset": "gpui-overlays/tanabata/03.svg",
+          "tint": "#D97D99"
+        }
+      ],
+      "design": "Star crowns u; two paper tanzaku hang from the tail."
+    },
+    {
+      "id": "obon",
+      "name": "Obon · 盂兰盆节",
+      "group": "world",
+      "light": "svg/light/obon.svg",
+      "dark": "svg/dark/obon.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/obon/01.svg",
+          "tint": "#E1A157"
+        },
+        {
+          "asset": "gpui-overlays/obon/02.svg",
+          "tint": "#BD6547"
+        }
+      ],
+      "design": "Small warmly lit lantern suspended below u, understated observance."
+    },
+    {
+      "id": "chuseok",
+      "name": "Chuseok · 韩国中秋",
+      "group": "world",
+      "light": "svg/light/chuseok.svg",
+      "dark": "svg/dark/chuseok.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/chuseok/01.svg",
+          "tint": "#84A46B"
+        },
+        {
+          "asset": "gpui-overlays/chuseok/02.svg",
+          "tint": "#E3B5A1"
+        },
+        {
+          "asset": "gpui-overlays/chuseok/03.svg",
+          "tint": "#D5A555"
+        }
+      ],
+      "design": "Harvest moon and songpyeon on a pine-leaf tray."
+    },
+    {
+      "id": "dia-de-muertos",
+      "name": "Día de Muertos · 亡灵节",
+      "group": "world",
+      "light": "svg/light/dia-de-muertos.svg",
+      "dark": "svg/dark/dia-de-muertos.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/dia-de-muertos/01.svg",
+          "tint": "#DD8139"
+        },
+        {
+          "asset": "gpui-overlays/dia-de-muertos/02.svg",
+          "tint": "#F2AB48"
+        },
+        {
+          "asset": "gpui-overlays/dia-de-muertos/03.svg",
+          "tint": "#70936A"
+        }
+      ],
+      "design": "Marigold, a warm traditional remembrance motif; avoids skeleton caricature."
+    },
+    {
+      "id": "nowruz",
+      "name": "Nowruz · 诺鲁孜节",
+      "group": "world",
+      "light": "svg/light/nowruz.svg",
+      "dark": "svg/dark/nowruz.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/nowruz/01.svg",
+          "tint": "#6E9A58"
+        },
+        {
+          "asset": "gpui-overlays/nowruz/02.svg",
+          "tint": "#D6A75F"
+        }
+      ],
+      "design": "Sabzeh spring sprouts and a tiny shallow warm-colored tray on u."
+    },
+    {
+      "id": "laba",
+      "name": "腊八节",
+      "group": "bonus",
+      "light": "svg/light/laba.svg",
+      "dark": "svg/dark/laba.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/laba/01.svg",
+          "tint": "#A65D4B"
+        },
+        {
+          "asset": "gpui-overlays/laba/02.svg",
+          "tint": "#F2D9AF"
+        },
+        {
+          "asset": "gpui-overlays/laba/03.svg",
+          "tint": "#9C713E"
+        }
+      ],
+      "design": "温热的腊八粥碗，陶红碗身、米色粥面、三颗小谷豆；顶部细蒸汽，碗沿仅略搭 u。"
+    },
+    {
+      "id": "internet-valentine",
+      "name": "520",
+      "group": "bonus",
+      "light": "svg/light/internet-valentine.svg",
+      "dark": "svg/dark/internet-valentine.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/internet-valentine/01.svg",
+          "tint": "#D67D8A"
+        },
+        {
+          "asset": "gpui-overlays/internet-valentine/02.svg",
+          "tint": "#F9C5BD"
+        }
+      ],
+      "design": "M 的两侧添羞涩红晕，头旁漂一枚倾斜的小粉心，像一只突然害羞的猫。"
+    },
+    {
+      "id": "new-years-eve",
+      "name": "跨年夜",
+      "group": "bonus",
+      "light": "svg/light/new-years-eve.svg",
+      "dark": "svg/dark/new-years-eve.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/new-years-eve/01.svg",
+          "tint": "#EDB852"
+        },
+        {
+          "asset": "gpui-overlays/new-years-eve/02.svg",
+          "tint": "#D97178"
+        },
+        {
+          "asset": "gpui-overlays/new-years-eve/03.svg",
+          "tint": "#72A99E"
+        }
+      ],
+      "design": "两束大小不一的烟花在 u、g 上方绽放，稀疏三色光点；与元旦派对帽分开。"
+    },
+    {
+      "id": "programmers-day",
+      "name": "程序员节",
+      "group": "bonus",
+      "light": "svg/light/programmers-day.svg",
+      "dark": "svg/dark/programmers-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/programmers-day/01.svg",
+          "tint": "#95A9A5"
+        },
+        {
+          "asset": "gpui-overlays/programmers-day/02.svg",
+          "tint": "#34484B"
+        },
+        {
+          "asset": "gpui-overlays/programmers-day/03.svg",
+          "tint": "#A4DBA8"
+        }
+      ],
+      "design": "M 耳边扣一枚小小的 </> 代码发夹，冷松绿像素级符号由几何笔划自绘，无字体依赖。"
+    },
+    {
+      "id": "carnival",
+      "name": "巴西狂欢节",
+      "group": "bonus",
+      "light": "svg/light/carnival.svg",
+      "dark": "svg/dark/carnival.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/carnival/01.svg",
+          "tint": "#EEBC58"
+        },
+        {
+          "asset": "gpui-overlays/carnival/02.svg",
+          "tint": "#64B6A1"
+        },
+        {
+          "asset": "gpui-overlays/carnival/03.svg",
+          "tint": "#9162BC"
+        }
+      ],
+      "design": "猫耳M戴紫色舞会面具，三支彩羽沿额头翘起"
+    },
+    {
+      "id": "book-day",
+      "name": "世界读书日",
+      "group": "bonus",
+      "light": "svg/light/book-day.svg",
+      "dark": "svg/dark/book-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/book-day/01.svg",
+          "tint": "#7384A6"
+        },
+        {
+          "asset": "gpui-overlays/book-day/02.svg",
+          "tint": "#BE826B"
+        },
+        {
+          "asset": "gpui-overlays/book-day/03.svg",
+          "tint": "#F7E5CB"
+        }
+      ],
+      "design": "猫耳M戴圆框眼镜，怀抱一册打开的小书"
+    },
+    {
+      "id": "oktoberfest",
+      "name": "慕尼黑啤酒节",
+      "group": "bonus",
+      "light": "svg/light/oktoberfest.svg",
+      "dark": "svg/dark/oktoberfest.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/oktoberfest/01.svg",
+          "tint": "#E2C889"
+        },
+        {
+          "asset": "gpui-overlays/oktoberfest/02.svg",
+          "tint": "#778D65"
+        },
+        {
+          "asset": "gpui-overlays/oktoberfest/03.svg",
+          "tint": "#475F4A"
+        }
+      ],
+      "design": "u顶倾斜的巴伐利亚毡帽，帽绳和羽饰"
+    },
+    {
+      "id": "us-independence",
+      "name": "美国独立日",
+      "group": "bonus",
+      "light": "svg/light/us-independence.svg",
+      "dark": "svg/dark/us-independence.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/us-independence/01.svg",
+          "tint": "#F7EEE4"
+        },
+        {
+          "asset": "gpui-overlays/us-independence/02.svg",
+          "tint": "#D95C62"
+        },
+        {
+          "asset": "gpui-overlays/us-independence/03.svg",
+          "tint": "#5579B7"
+        },
+        {
+          "asset": "gpui-overlays/us-independence/04.svg",
+          "tint": "#F7EEE4"
+        }
+      ],
+      "design": "g顶的红白竖条礼帽配蓝色星带"
+    },
+    {
+      "id": "songkran",
+      "name": "Songkran · 泼水节",
+      "group": "bonus",
+      "light": "svg/light/songkran.svg",
+      "dark": "svg/dark/songkran.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/songkran/01.svg",
+          "tint": "#329ACA"
+        },
+        {
+          "asset": "gpui-overlays/songkran/02.svg",
+          "tint": "#68C8DA"
+        }
+      ],
+      "design": "Bold water splash hugs u, with oversized droplets above neighboring letters."
+    },
+    {
+      "id": "setsubun",
+      "name": "Setsubun · 节分",
+      "group": "bonus",
+      "light": "svg/light/setsubun.svg",
+      "dark": "svg/dark/setsubun.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/setsubun/01.svg",
+          "tint": "#D95D4C"
+        },
+        {
+          "asset": "gpui-overlays/setsubun/02.svg",
+          "tint": "#F2BC63"
+        },
+        {
+          "asset": "gpui-overlays/setsubun/03.svg",
+          "tint": "#B47243"
+        }
+      ],
+      "design": "Small striped oni costume horn nestled between M's ears; two roasted soybeans."
+    },
+    {
+      "id": "japan-childrens-day",
+      "name": "Children’s Day · 日本儿童节",
+      "group": "bonus",
+      "light": "svg/light/japan-childrens-day.svg",
+      "dark": "svg/dark/japan-childrens-day.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/japan-childrens-day/01.svg",
+          "tint": "#D69A49"
+        },
+        {
+          "asset": "gpui-overlays/japan-childrens-day/02.svg",
+          "tint": "#D65C5E"
+        },
+        {
+          "asset": "gpui-overlays/japan-childrens-day/03.svg",
+          "tint": "#F5D69E"
+        }
+      ],
+      "design": "Mini koinobori streamer flutters above u/g from a slim pole."
+    },
+    {
+      "id": "season-spring",
+      "name": "Spring · 春日限定",
+      "group": "season",
+      "light": "svg/light/season-spring.svg",
+      "dark": "svg/dark/season-spring.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/season-spring/01.svg",
+          "tint": "#4EAB77"
+        },
+        {
+          "asset": "gpui-overlays/season-spring/02.svg",
+          "tint": "#85BB68"
+        },
+        {
+          "asset": "gpui-overlays/season-spring/03.svg",
+          "tint": "#E5AF42"
+        }
+      ],
+      "design": "Fresh sprouting leaves crown u; little warm sunshine drops contrast with Hanami petals."
+    },
+    {
+      "id": "season-summer",
+      "name": "Summer · 盛夏限定",
+      "group": "season",
+      "light": "svg/light/season-summer.svg",
+      "dark": "svg/dark/season-summer.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/season-summer/01.svg",
+          "tint": "#E97E54"
+        },
+        {
+          "asset": "gpui-overlays/season-summer/02.svg",
+          "tint": "#408FAD"
+        },
+        {
+          "asset": "gpui-overlays/season-summer/03.svg",
+          "tint": "#A6D8DF"
+        }
+      ],
+      "design": "Coral sunglasses hug M's face; reflective lenses keep cat ears and letter visible."
+    },
+    {
+      "id": "season-autumn",
+      "name": "Autumn · 秋日限定",
+      "group": "season",
+      "light": "svg/light/season-autumn.svg",
+      "dark": "svg/dark/season-autumn.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/season-autumn/01.svg",
+          "tint": "#CB643A"
+        },
+        {
+          "asset": "gpui-overlays/season-autumn/02.svg",
+          "tint": "#E8AD52"
+        },
+        {
+          "asset": "gpui-overlays/season-autumn/03.svg",
+          "tint": "#A87846"
+        }
+      ],
+      "design": "Oversized russet maple leaf lands on u; a tiny drifting leaf above g."
+    },
+    {
+      "id": "season-winter",
+      "name": "Winter · 冬日限定",
+      "group": "season",
+      "light": "svg/light/season-winter.svg",
+      "dark": "svg/dark/season-winter.svg",
+      "layers": [
+        {
+          "asset": "gpui-overlays/season-winter/01.svg",
+          "tint": "#779AC9"
+        },
+        {
+          "asset": "gpui-overlays/season-winter/02.svg",
+          "tint": "#A9C4DD"
+        }
+      ],
+      "design": "Soft blue earmuffs framed around M and a six-point snowflake above u."
+    }
+  ]
+}

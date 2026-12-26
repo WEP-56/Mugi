@@ -167,6 +167,7 @@ pub struct Item {
     pub url: Option<String>,
 }
 pub struct Preview {
+    ghost: Option<crate::drag_ghost::Ghost>,
     title: String,
     offset: Pixels,
 }
@@ -174,10 +175,11 @@ pub struct Preview {
 pub fn preview(
     item: &Item,
     grab: Point<Pixels>,
-    _: &mut Window,
+    window: &mut Window,
     cx: &mut gpui::App,
 ) -> gpui::Entity<Preview> {
     cx.new(|_| Preview {
+        ghost: crate::drag_ghost::Ghost::new(&item.title, window.scale_factor()),
         title: item.title.clone(),
         offset: grab.y,
     })
@@ -185,6 +187,10 @@ pub fn preview(
 
 impl Render for Preview {
     fn render(&mut self, w: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        if let Some(ghost) = &self.ghost {
+            ghost.follow();
+            return div();
+        }
         // GPUI anchors the preview at the source row's grab offset. Leave the
         // destination and its insertion mark visible on either side of the pointer.
         let below = w.mouse_position().y < w.viewport_size().height - px(66.);
@@ -210,7 +216,7 @@ pub struct DragState {
     pub layout: Rc<RefCell<Layout>>,
     landing: Option<Landing>,
     pub pointer: Option<Point<Pixels>>,
-    item: Option<Item>,
+    pub item: Option<Item>,
     hovering: Option<(Zone, Instant)>,
     pub expanded: std::collections::HashSet<String>,
     timer: Option<gpui::Task<()>>,

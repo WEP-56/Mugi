@@ -9,6 +9,7 @@ mod closing;
 mod components;
 mod corners;
 mod drag;
+mod drag_ghost;
 mod extensions;
 mod favicons;
 mod gumi_view;
@@ -17,6 +18,7 @@ mod motion;
 mod ole;
 mod pages;
 mod panels;
+mod performance;
 mod recovery;
 mod session;
 mod setup;
@@ -26,10 +28,12 @@ mod storage;
 mod system_browser;
 mod theme;
 mod toolbar;
+mod updates;
 mod vault;
 mod vault_windows;
 mod webview;
 mod windows_ui;
+mod wordmarks;
 mod workspace;
 
 use std::collections::HashMap;
@@ -280,6 +284,7 @@ pub struct MugiApp {
     closing: bool,
     displayed_space: String,
     window_id: gpui::WindowId,
+    native_window: Option<HWND>,
     private: Option<std::rc::Rc<tempfile::TempDir>>,
     save_failed: bool,
     pending_save: Option<gpui::Task<()>>,
@@ -306,6 +311,7 @@ pub struct MugiApp {
     pub(crate) command_scroll: ScrollHandle,
     space_scroll: ScrollHandle,
     pub(crate) archive_scroll: ScrollHandle,
+    archive_sleep: bool,
     pub(crate) page_scrolls: HashMap<String, ScrollHandle>,
     // Shared text inputs (IME-enabled)
     pub(crate) inline_input: Entity<TextInput>,
@@ -437,6 +443,7 @@ impl MugiApp {
             Self::install_writer(db, cx);
         }
         if private.is_none() {
+            Self::start_idle_timer(cx);
             cx.observe_self(Self::observe_session).detach();
         }
         cx.on_release(Self::release_session).detach();
@@ -729,6 +736,7 @@ impl MugiApp {
             workspace,
             private,
             window_id,
+            native_window: hwnd(window).ok(),
             save_failed: false,
             pending_save: None,
             drag: Self::init_drop(window, cx),
@@ -760,6 +768,7 @@ impl MugiApp {
             command_scroll: ScrollHandle::new(),
             space_scroll: ScrollHandle::new(),
             archive_scroll: ScrollHandle::new(),
+            archive_sleep: false,
             page_scrolls: HashMap::new(),
             inline_input,
             command_input,
@@ -872,6 +881,7 @@ impl MugiApp {
                 restored.downloads = std::mem::take(&mut self.workspace.downloads);
                 restored.icons = std::mem::take(&mut self.workspace.icons);
                 restored.visits = std::mem::take(&mut self.workspace.visits);
+                restored.keep_awake = std::mem::take(&mut self.workspace.keep_awake);
                 restored.dark_exceptions = std::mem::take(&mut self.workspace.dark_exceptions);
                 restored.disable_web_passwords = self.workspace.disable_web_passwords;
                 self.workspace.data.insert(current, restored);
@@ -964,9 +974,31 @@ impl MugiApp {
             return;
         }
         self.panel = Some(Panel::Archive);
+        self.archive_section(false, window, cx);
+    }
+
+    fn archive_section(&mut self, sleep: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.archive_sleep = sleep;
+        self.archive_scroll.set_offset(gpui::point(px(0.), px(0.)));
         self.archive_search_input.update(cx, |input, cx| {
             input.clear(window, cx);
-            if !self.workspace.archive.is_empty() {
+            input.set_placeholder(
+                if sleep {
+                    "搜索休眠标签"
+                } else {
+                    "搜索归档"
+                },
+                cx,
+            );
+            let has_items = if sleep {
+                self.workspace
+                    .tabs
+                    .values()
+                    .any(|t| t.suspended_at.is_some())
+            } else {
+                !self.workspace.archive.is_empty()
+            };
+            if has_items {
                 input.focus(window, cx);
             }
         });
@@ -1340,7 +1372,7 @@ impl MugiApp {
     }
 
     pub(crate) fn clear_today(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        let ids = self.workspace.layout().today.clone();
+        let ids = self.workspace.awake_today();
         if ids.is_empty() {
             return;
         }
@@ -1609,7 +1641,7 @@ impl MugiApp {
 
     fn switch_tab_index(&mut self, idx: usize, cx: &mut Context<Self>) {
         if self.panel.is_none() && self.editing.is_none() {
-            let ids = self.workspace.current_tab_ids();
+            let ids = self.workspace.awake_tab_ids();
             if let Some(tid) = ids.get(idx) {
                 self.select_tab(tid, false, cx);
             }
@@ -1618,7 +1650,7 @@ impl MugiApp {
 
     fn cycle_tab(&mut self, delta: isize, cx: &mut Context<Self>) {
         if self.panel.is_none() && self.editing.is_none() {
-            let ids = self.workspace.current_tab_ids();
+            let ids = self.workspace.awake_tab_ids();
             if ids.is_empty() {
                 return;
             }
@@ -1657,7 +1689,16 @@ impl MugiApp {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, ev: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.has_active_drag()
+            && !Bounds::new(gpui::point(px(0.), px(0.)), window.viewport_size())
+                .contains(&ev.position)
+            && let Some(item) = self.drag.item.clone()
+        {
+            self.drag.clear();
+            self.drop_outside(item, ev.position, window, cx);
+            cx.notify();
+        }
         if self.drag.pointer.is_some() && !cx.has_active_drag() {
             self.drag.clear();
             cx.notify();

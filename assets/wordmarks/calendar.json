@@ -1,0 +1,1144 @@
+{
+  "schema_version": 1,
+  "date_basis": "local Gregorian civil date",
+  "data_checked": "2026-12-26",
+  "default_asset": "../icons/mugi-wordmark.svg",
+  "selection": {
+    "default_mode": "all",
+    "region_detection": "Windows home region for ties only",
+    "unknown_dates": "no event match; never guess unsupported movable dates",
+    "tie_breaker": [
+      "exact date beats display window or season",
+      "enabled preferred region beats global on same date",
+      "higher priority",
+      "alphabetic asset id"
+    ],
+    "seasonal_default_enabled": true,
+    "display_windows": "inclusive; evaluate previous and next year for cross-year ranges",
+    "date_refresh": "app launch, theme or locale change, and local midnight"
+  },
+  "sources": {
+    "hko": "https://www.hko.gov.hk/en/gts/time/conversion.htm",
+    "hko2026": "https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2026e.pdf",
+    "hko2027": "https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2027e.pdf",
+    "hko2028": "https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2028e.pdf",
+    "hko2029": "https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2029e.pdf",
+    "hko2030": "https://www.hko.gov.hk/en/gts/time/calendar/pdf/files/2030e.pdf",
+    "china": "https://xzfg.moj.gov.cn/front/law/detail?LawID=1737",
+    "opm": "https://www.opm.gov/policy-data-oversight/pay-leave/federal-holidays/",
+    "loc_valentine": "https://www.loc.gov/item/today-in-history/february-14",
+    "loc_fools": "https://guides.loc.gov/chronicling-america-april-fools",
+    "ireland": "https://www.ireland.com/en-no/help-and-advice/practical-information/public-holidays/",
+    "usno": "https://aa.usno.navy.mil/faq/easter",
+    "mothers": "https://uscode.house.gov/us/usc/119-154/t36/s117/",
+    "fathers": "https://uscode.house.gov/us/usc/t36/s109/",
+    "cat": "https://icatcare.org/resources/icatcare_annual_review_2024.pdf",
+    "india": "https://www.iirs.gov.in/holidaycalender/",
+    "chabad": "https://www.chabad.org/holidays/chanukah/article_cdo/aid/671899/jewish/When-Is-Hanukkah-Chanukah-Celebrated-in-.htm",
+    "hanami": "https://www.japan.travel/en/spot/377/",
+    "tanabata": "https://www.japan.travel/en/spot/423/",
+    "obon": "https://www.japan.travel/en/guide/august/",
+    "chuseok2026": "https://www.korea.net/NewsFocus/Culture/view?articleId=299750",
+    "chuseok2027": "https://astro.kasi.re.kr/life/post/calendarData?year=2027",
+    "muertos": "https://www.unesco.org/es/articles/el-retorno-de-lo-querido-celebracion-del-dia-de-muertos-en-mexico",
+    "nowruz": "https://www.un.org/en/observances/international-nowruz-day",
+    "earth": "https://www.un.org/en/observances/international-mother-earth-day",
+    "children": "https://www.unicef.org/take-action/campaigns/world-childrens-day",
+    "women": "https://www.un.org/en/observances",
+    "internet_valentine": "https://wjw.beijing.gov.cn/xwzx_20031/jcdt/202405/t20240525_3694116.html",
+    "programmers_day": "https://43.rosstat.gov.ru/news_resp/document/217229",
+    "carnival2026": "https://www.gov.br/gestao/pt-br/assuntos/noticias/2025/dezembro/confira-o-calendario-oficial-de-feriados-nacionais-e-pontos-facultativos-em-2026/",
+    "carnival2027": "https://prefeitura.sp.gov.br/web/prefeitura-de-sao-paulo/w/prefeitura-de-s%C3%A3o-paulo-divulga-calend%C3%A1rio-de-feriados-e-pontos-facultativos-para-2027",
+    "carnival_rule": "https://camaragroairas.ce.gov.br/noticia/1416/proclamacao-da-republica",
+    "carnival_tradition": "https://pesquisaescolar.fundaj.gov.br/pt-br/artigo/carnaval-de-pernambuco/",
+    "book_day": "https://www.unesco.org/en/days/world-book-and-copyright",
+    "oktoberfest": "https://www.oktoberfest.de/en/information/service-for-visitors/faqs-for-wiesn-visitors",
+    "oktoberfest2026": "https://www.oktoberfest.de/en/magazine/oktoberfest-news/lets-head-oktoberfest-2026-overview-all-new-features",
+    "songkran": "https://www.tatnews.org/2021/03/thailands-songkran-festival-its-origins-history-and-modern-day-observance/",
+    "setsubun_rule": "https://eco.mtk.nao.ac.jp/koyomi/topics/html/topics2021_2.html",
+    "setsubun2026": "https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/phenomena_sy.cgi?year=2026",
+    "setsubun2027": "https://eco2.mtk.nao.ac.jp/koyomi/yoko/2027/rekiyou272.html",
+    "setsubun2028": "https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/phenomena_sy.cgi?year=2028",
+    "setsubun2029": "https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/phenomena_sy.cgi?year=2029",
+    "setsubun2030": "https://eco.mtk.nao.ac.jp/cgi-bin/koyomi/cande/phenomena_sy.cgi?year=2030",
+    "japan_children": "https://www8.cao.go.jp/chosei/shukujitsu/gaiyou.html",
+    "meteorological_seasons": "https://www.weather.gov/media/ilx/Newsletter/summer17logs.pdf#page=5"
+  },
+  "events": {
+    "spring-festival": {
+      "name": "春节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-02-17",
+          "2027": "2027-02-06",
+          "2028": "2028-01-26",
+          "2029": "2029-02-13",
+          "2030": "2030-02-03"
+        }
+      },
+      "priority": 90,
+      "notes": "正月初一；除夕至初七为建议装扮窗口，不是法定休假声明。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 1,
+        "day": 1,
+        "leap_month": false
+      },
+      "display": {
+        "before_days": 1,
+        "after_days": 6
+      }
+    },
+    "lantern-festival": {
+      "name": "元宵节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-03-03",
+          "2027": "2027-02-20",
+          "2028": "2028-02-09",
+          "2029": "2029-02-27",
+          "2030": "2030-02-17"
+        }
+      },
+      "priority": 70,
+      "notes": "按非闰农历月计算；仅使用已核对年份。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 1,
+        "day": 15,
+        "leap_month": false
+      }
+    },
+    "qingming": {
+      "name": "清明节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-04-05",
+          "2027": "2027-04-05",
+          "2028": "2028-04-04",
+          "2029": "2029-04-04",
+          "2030": "2030-04-05"
+        }
+      },
+      "priority": 70,
+      "notes": "按 HKO 清明节气日期，而非简单固定 4 月 5 日。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "solar_term": "清明"
+    },
+    "dragon-boat": {
+      "name": "端午节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-06-19",
+          "2027": "2027-06-09",
+          "2028": "2028-05-28",
+          "2029": "2029-06-16",
+          "2030": "2030-06-05"
+        }
+      },
+      "priority": 70,
+      "notes": "按非闰农历月计算；仅使用已核对年份。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 5,
+        "day": 5,
+        "leap_month": false
+      }
+    },
+    "qixi": {
+      "name": "七夕节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-08-19",
+          "2027": "2027-08-08",
+          "2028": "2028-08-26",
+          "2029": "2029-08-16",
+          "2030": "2030-08-05"
+        }
+      },
+      "priority": 70,
+      "notes": "按非闰农历月计算；仅使用已核对年份。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 7,
+        "day": 7,
+        "leap_month": false
+      }
+    },
+    "mid-autumn": {
+      "name": "中秋节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-09-25",
+          "2027": "2027-09-15",
+          "2028": "2028-10-03",
+          "2029": "2029-09-22",
+          "2030": "2030-09-12"
+        }
+      },
+      "priority": 70,
+      "notes": "按非闰农历月计算；仅使用已核对年份。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 8,
+        "day": 15,
+        "leap_month": false
+      }
+    },
+    "double-ninth": {
+      "name": "重阳节",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-10-18",
+          "2027": "2027-10-08",
+          "2028": "2028-10-26",
+          "2029": "2029-10-16",
+          "2030": "2030-10-05"
+        }
+      },
+      "priority": 70,
+      "notes": "按非闰农历月计算；仅使用已核对年份。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 9,
+        "day": 9,
+        "leap_month": false
+      }
+    },
+    "winter-solstice": {
+      "name": "冬至",
+      "region": [
+        "CN",
+        "HK",
+        "TW",
+        "SG"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-12-22",
+          "2027": "2027-12-22",
+          "2028": "2028-12-21",
+          "2029": "2029-12-21",
+          "2030": "2030-12-22"
+        }
+      },
+      "priority": 70,
+      "notes": "节气日期取 HKO 中国农历日历，不固定在 12 月 21 日。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "solar_term": "冬至"
+    },
+    "china-national-day": {
+      "name": "中国国庆节",
+      "region": [
+        "CN"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "10-01"
+      },
+      "priority": 75,
+      "notes": "10 月 1 日当天，补假或调休并非装扮日期。",
+      "source": [
+        "china"
+      ]
+    },
+    "little-new-year": {
+      "name": "小年（北方）",
+      "region": [
+        "CN"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-02-10",
+          "2027": "2027-01-30",
+          "2028": "2028-01-19",
+          "2029": "2029-02-06",
+          "2030": "2030-01-26"
+        }
+      },
+      "priority": 60,
+      "notes": "北方农历腊月二十三；南方常为腊月二十四，可配置延后一天。非全域统一节日。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 12,
+        "day": 23,
+        "leap_month": false
+      },
+      "regional_override_days": {
+        "CN_south": 1
+      }
+    },
+    "christmas": {
+      "name": "Christmas · 圣诞节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "12-25"
+      },
+      "priority": 90,
+      "notes": "12 月 25 日（西方公历圣诞）；允许 24–26 日展示。",
+      "source": [
+        "opm"
+      ],
+      "display": {
+        "before_days": 1,
+        "after_days": 1
+      }
+    },
+    "new-year": {
+      "name": "New Year · 元旦",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "01-01"
+      },
+      "priority": 90,
+      "notes": "公历新年。",
+      "source": [
+        "opm"
+      ]
+    },
+    "valentines": {
+      "name": "Valentine's Day · 情人节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "02-14"
+      },
+      "priority": 50,
+      "notes": "文化节日，非统一法定休假。",
+      "source": [
+        "loc_valentine"
+      ]
+    },
+    "easter": {
+      "name": "Easter · 西方复活节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "western_easter",
+        "examples": {
+          "2026": "2026-04-05",
+          "2027": "2027-03-28"
+        }
+      },
+      "priority": 70,
+      "notes": "西方公历基督教复活节；使用 Gregorian computus，不适用于所有东正教传统。",
+      "source": [
+        "usno"
+      ]
+    },
+    "halloween": {
+      "name": "Halloween · 万圣夜",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "10-31"
+      },
+      "priority": 70,
+      "notes": "10 月 31 日万圣夜，不是次日诸圣节。",
+      "source": [
+        "ireland"
+      ]
+    },
+    "st-patricks": {
+      "name": "St Patrick's Day · 圣帕特里克节",
+      "region": [
+        "IE"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "03-17"
+      },
+      "priority": 50,
+      "notes": "爱尔兰及其文化社群，实际节日不随补假。",
+      "source": [
+        "ireland"
+      ]
+    },
+    "thanksgiving": {
+      "name": "Thanksgiving · 感恩节（美国）",
+      "region": [
+        "US"
+      ],
+      "rule": {
+        "type": "nth_weekday",
+        "month": 11,
+        "weekday": "Thursday",
+        "nth": 4
+      },
+      "priority": 70,
+      "notes": "美国为 11 月第四个星期四，非加拿大感恩节。",
+      "source": [
+        "opm"
+      ]
+    },
+    "april-fools": {
+      "name": "April Fools' Day · 愚人节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "04-01"
+      },
+      "priority": 45,
+      "notes": "民间节日。",
+      "source": [
+        "loc_fools"
+      ]
+    },
+    "world-cat-day": {
+      "name": "International Cat Day · 国际猫咪日",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "08-08"
+      },
+      "priority": 65,
+      "notes": "iCatCare 主办纪念日。",
+      "source": [
+        "cat"
+      ]
+    },
+    "mothers-day": {
+      "name": "Mother's Day · 母亲节",
+      "region": [
+        "US",
+        "CN",
+        "JP"
+      ],
+      "rule": {
+        "type": "nth_weekday",
+        "month": 5,
+        "weekday": "Sunday",
+        "nth": 2
+      },
+      "priority": 50,
+      "notes": "采用美式日期（五月第二个星期日）；各国习惯可有区别。",
+      "source": [
+        "mothers"
+      ]
+    },
+    "fathers-day": {
+      "name": "Father's Day · 父亲节",
+      "region": [
+        "US",
+        "CN",
+        "JP"
+      ],
+      "rule": {
+        "type": "nth_weekday",
+        "month": 6,
+        "weekday": "Sunday",
+        "nth": 3
+      },
+      "priority": 50,
+      "notes": "采用美式日期（六月第三个星期日）；各国习惯可有区别。",
+      "source": [
+        "fathers"
+      ]
+    },
+    "earth-day": {
+      "name": "Earth Day · 地球日",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "04-22"
+      },
+      "priority": 50,
+      "notes": "联合国国际地球母亲日。",
+      "source": [
+        "earth"
+      ]
+    },
+    "childrens-day": {
+      "name": "六一儿童节",
+      "region": [
+        "CN"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "06-01"
+      },
+      "priority": 50,
+      "notes": "采用中国六一儿童节；联合国世界儿童日为 11 月 20 日，非同一日期。",
+      "source": [
+        "china",
+        "children"
+      ]
+    },
+    "womens-day": {
+      "name": "International Women's Day · 国际妇女节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "03-08"
+      },
+      "priority": 50,
+      "notes": "联合国纪念日。",
+      "source": [
+        "women"
+      ]
+    },
+    "may-day": {
+      "name": "May Day · 国际劳动节",
+      "region": [
+        "CN",
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "05-01"
+      },
+      "priority": 50,
+      "notes": "采用五月一日劳动节；美国 Labor Day 日期不同。",
+      "source": [
+        "china"
+      ]
+    },
+    "holi": {
+      "name": "Holi · 洒红节",
+      "region": [
+        "IN"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-03-04",
+          "2027": "2027-03-23"
+        }
+      },
+      "priority": 70,
+      "notes": "印度政府 IIRS 公布的当地节日日期，各地可能有差异。",
+      "source": [
+        "india"
+      ]
+    },
+    "diwali": {
+      "name": "Diwali · 排灯节",
+      "region": [
+        "IN"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-11-08",
+          "2027": "2027-10-29"
+        }
+      },
+      "priority": 75,
+      "notes": "印度政府 IIRS 公布的当地节日日期，地区习惯可能不同。",
+      "source": [
+        "india"
+      ]
+    },
+    "eid-al-fitr": {
+      "name": "Eid al-Fitr · 开斋节",
+      "region": [
+        "IN",
+        "Muslim communities"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-03-21",
+          "2027": "2027-03-10"
+        }
+      },
+      "priority": 75,
+      "notes": "IIRS 印度预定日期，依当地实际新月观测调整；其他地区不要默认沿用。",
+      "source": [
+        "india"
+      ],
+      "provisional": true,
+      "reference_region": "IN"
+    },
+    "eid-al-adha": {
+      "name": "Eid al-Adha · 古尔邦节",
+      "region": [
+        "IN",
+        "Muslim communities"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-05-27",
+          "2027": "2027-05-17"
+        }
+      },
+      "priority": 75,
+      "notes": "IIRS 印度预定日期，依当地实际新月观测调整；其他地区不要默认沿用。",
+      "source": [
+        "india"
+      ],
+      "provisional": true,
+      "reference_region": "IN"
+    },
+    "hanukkah": {
+      "name": "Hanukkah · 光明节",
+      "region": [
+        "Jewish communities"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": [
+            "2026-12-04",
+            "2026-12-12"
+          ],
+          "2027": [
+            "2027-12-24",
+            "2028-01-01"
+          ]
+        }
+      },
+      "priority": 65,
+      "notes": "节日从起始日黄昏至结束日夜幕，装扮以覆盖这些完整民用日期为近似，不是宗教时间计算。跨年范围需匹配前一年键。",
+      "source": [
+        "chabad"
+      ]
+    },
+    "hanami": {
+      "name": "Hanami · 日本赏樱季",
+      "region": [
+        "JP"
+      ],
+      "rule": {
+        "type": "seasonal",
+        "start": "03-25",
+        "end": "04-05"
+      },
+      "priority": 10,
+      "notes": "仅东京风格建议装扮窗口，可手动调节；樱花开放取决于地点和年份，不是固定节日。",
+      "source": [
+        "hanami"
+      ],
+      "default_enabled": false
+    },
+    "tanabata": {
+      "name": "Tanabata · 日本七夕",
+      "region": [
+        "JP"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "07-07"
+      },
+      "priority": 65,
+      "notes": "通常公历 7 月 7 日，仙台等地另有 8 月 6–8 日庆典。",
+      "source": [
+        "tanabata"
+      ]
+    },
+    "obon": {
+      "name": "Obon · 日本盂兰盆节",
+      "region": [
+        "JP"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "08-13",
+        "end_month_day": "08-16"
+      },
+      "priority": 60,
+      "notes": "日本常见 8 月 13–16 日传统窗口，部分地区采用 7 月。纪念祖先，非娱乐性节日。",
+      "source": [
+        "obon"
+      ]
+    },
+    "chuseok": {
+      "name": "Chuseok · 韩国秋夕",
+      "region": [
+        "KR"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-09-25",
+          "2027": "2027-09-15"
+        }
+      },
+      "priority": 75,
+      "notes": "韩国农历八月十五；两年日期分别按韩国资料确认，不能假设所有年份与中秋一致。",
+      "source": [
+        "chuseok2026",
+        "chuseok2027"
+      ],
+      "display": {
+        "before_days": 1,
+        "after_days": 1
+      }
+    },
+    "dia-de-muertos": {
+      "name": "Día de Muertos · 墨西哥亡灵节",
+      "region": [
+        "MX"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "11-01",
+        "end_month_day": "11-02"
+      },
+      "priority": 70,
+      "notes": "纪念亲人的文化节日；采用公认的 11 月 1–2 日主日期。",
+      "source": [
+        "muertos"
+      ]
+    },
+    "nowruz": {
+      "name": "Nowruz · 诺鲁孜节",
+      "region": [
+        "IR",
+        "Central Asia",
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "03-21"
+      },
+      "priority": 70,
+      "notes": "以联合国国际诺鲁孜节 3 月 21 日纪念日作装扮基准；实际新年按春分计算，可能在 3 月 20 日或 21 日。",
+      "source": [
+        "nowruz"
+      ]
+    },
+    "laba": {
+      "name": "腊八节",
+      "region": [
+        "CN"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-01-26",
+          "2027": "2027-01-15",
+          "2028": "2028-01-04",
+          "2029": "2029-01-22",
+          "2030": "2030-01-11"
+        }
+      },
+      "priority": 70,
+      "notes": "中国农历腊月初八；按各公历年份对应的正确农历日期。仅随已核对的年份自动匹配，不固定为 1 月某一天。",
+      "source": [
+        "hko",
+        "hko2026",
+        "hko2027",
+        "hko2028",
+        "hko2029",
+        "hko2030"
+      ],
+      "lunar": {
+        "calendar": "Chinese",
+        "month": 12,
+        "day": 8,
+        "leap_month": false
+      }
+    },
+    "internet-valentine": {
+      "name": "520 · 网络情人节",
+      "region": [
+        "CN"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "05-20"
+      },
+      "priority": 55,
+      "notes": "中国流行的数字谐音文化纪念日，并非法定节假日。",
+      "source": [
+        "internet_valentine"
+      ]
+    },
+    "new-years-eve": {
+      "name": "New Year's Eve · 跨年夜",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "12-31"
+      },
+      "priority": 85,
+      "notes": "公历年的最后一日。装扮覆盖整个民用日，实际跨年庆典通常在晚上。",
+      "source": [
+        "carnival2026"
+      ]
+    },
+    "programmers-day": {
+      "name": "Programmers' Day · 程序员节",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "day_of_year",
+        "day": 256,
+        "examples": {
+          "2026": "2026-09-13",
+          "2027": "2027-09-13",
+          "2028": "2028-09-12",
+          "2029": "2029-09-13",
+          "2030": "2030-09-13"
+        }
+      },
+      "priority": 60,
+      "notes": "公历第 256 日：平年 9 月 13 日、闰年 9 月 12 日。俄罗斯正式职业节日，全球程序员社区可选纪念；不同于 1024。",
+      "source": [
+        "programmers_day"
+      ]
+    },
+    "carnival": {
+      "name": "Carnaval · 巴西狂欢节",
+      "region": [
+        "BR"
+      ],
+      "rule": {
+        "type": "western_easter",
+        "offset_days": -47,
+        "examples": {
+          "2026": "2026-02-17",
+          "2027": "2027-02-09",
+          "2028": "2028-02-29",
+          "2029": "2029-02-13",
+          "2030": "2030-03-05"
+        }
+      },
+      "priority": 70,
+      "notes": "主日为西方复活节前 47 日、即圣灰星期三之前的星期二。2026–2027 年与巴西公布的行政日历一致；2028–2030 为规则计算日期。显示窗口采用传统星期六至星期二，不是全国统一放假日，地方活动时间可能延长。",
+      "source": [
+        "carnival_rule",
+        "carnival2026",
+        "carnival2027",
+        "carnival_tradition",
+        "usno"
+      ],
+      "display": {
+        "before_days": 3,
+        "after_days": 0
+      }
+    },
+    "book-day": {
+      "name": "World Book and Copyright Day · 世界读书日",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "04-23"
+      },
+      "priority": 50,
+      "notes": "采用 UNESCO 4 月 23 日国际纪念日。地区阅读活动日期可能不同。",
+      "source": [
+        "book_day"
+      ]
+    },
+    "oktoberfest": {
+      "name": "Oktoberfest · 慕尼黑啤酒节",
+      "region": [
+        "DE"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": [
+            "2026-09-19",
+            "2026-10-04"
+          ],
+          "2027": [
+            "2027-09-18",
+            "2027-10-03"
+          ]
+        }
+      },
+      "priority": 60,
+      "notes": "按慕尼黑官方公布的完整节期（含首尾日期），不是十月固定节日。后续年份需核对官网，不猜测。",
+      "source": [
+        "oktoberfest",
+        "oktoberfest2026"
+      ]
+    },
+    "us-independence": {
+      "name": "Independence Day · 美国独立日",
+      "region": [
+        "US"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "07-04"
+      },
+      "priority": 50,
+      "notes": "实际日期为 7 月 4 日，不随周末补假。",
+      "source": [
+        "opm"
+      ]
+    },
+    "songkran": {
+      "name": "Songkran · 泰国泼水节",
+      "region": [
+        "TH"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "04-13",
+        "end_month_day": "04-15"
+      },
+      "priority": 70,
+      "notes": "泰国传统新年，采用全国常见 4 月 13–15 日主节期；地区庆典可能更长。",
+      "source": [
+        "songkran"
+      ]
+    },
+    "setsubun": {
+      "name": "Setsubun · 日本节分",
+      "region": [
+        "JP"
+      ],
+      "rule": {
+        "type": "dated",
+        "dates": {
+          "2026": "2026-02-03",
+          "2027": "2027-02-03",
+          "2028": "2028-02-03",
+          "2029": "2029-02-02",
+          "2030": "2030-02-03"
+        }
+      },
+      "priority": 65,
+      "notes": "日本当地立春前一日，由日本国立天文台公历历表确认，2029 年为 2 月 2 日；未来年份不假设总为 2 月 3 日。",
+      "source": [
+        "setsubun_rule",
+        "setsubun2026",
+        "setsubun2027",
+        "setsubun2028",
+        "setsubun2029",
+        "setsubun2030"
+      ],
+      "solar_term": "立春",
+      "offset_days": -1,
+      "reference_timezone": "Asia/Tokyo"
+    },
+    "japan-childrens-day": {
+      "name": "Kodomo no Hi · 日本儿童节",
+      "region": [
+        "JP"
+      ],
+      "rule": {
+        "type": "fixed",
+        "month_day": "05-05"
+      },
+      "priority": 65,
+      "notes": "日本 5 月 5 日こどもの日；区别于中国六一儿童节。",
+      "source": [
+        "japan_children"
+      ]
+    },
+    "season-spring": {
+      "name": "Spring · 春季",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "seasonal",
+        "start": "03-01",
+        "end": "03-03"
+      },
+      "priority": 1,
+      "notes": "换季前三天，节日优先，不顺延。",
+      "source": [
+        "meteorological_seasons"
+      ],
+      "default_enabled": true,
+      "category": "season"
+    },
+    "season-summer": {
+      "name": "Summer · 夏季",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "seasonal",
+        "start": "06-01",
+        "end": "06-03"
+      },
+      "priority": 1,
+      "notes": "换季前三天，节日优先，不顺延。",
+      "source": [
+        "meteorological_seasons"
+      ],
+      "default_enabled": true,
+      "category": "season"
+    },
+    "season-autumn": {
+      "name": "Autumn · 秋季",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "seasonal",
+        "start": "09-01",
+        "end": "09-03"
+      },
+      "priority": 1,
+      "notes": "换季前三天，节日优先，不顺延。",
+      "source": [
+        "meteorological_seasons"
+      ],
+      "default_enabled": true,
+      "category": "season"
+    },
+    "season-winter": {
+      "name": "Winter · 冬季",
+      "region": [
+        "global"
+      ],
+      "rule": {
+        "type": "seasonal",
+        "start": "12-01",
+        "end": "12-03"
+      },
+      "priority": 1,
+      "notes": "换季前三天，节日优先，不顺延。",
+      "source": [
+        "meteorological_seasons"
+      ],
+      "default_enabled": true,
+      "category": "season"
+    }
+  }
+}

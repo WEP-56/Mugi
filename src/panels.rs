@@ -298,7 +298,7 @@ impl MugiApp {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let actions = self.build_menu_actions(kind, point, target_id, m, window);
+        let actions = self.build_menu_actions(kind, point, target_id, m, window, cx);
         let menu_w: f32 = (if kind == MenuKind::App {
             266.0_f32
         } else {
@@ -427,6 +427,7 @@ impl MugiApp {
         target_id: Option<&str>,
         m: &LayoutMetrics,
         window: &Window,
+        cx: &gpui::App,
     ) -> Vec<MenuAction> {
         let space = self.workspace.layout();
         let active = self.workspace.active_tab();
@@ -556,7 +557,11 @@ impl MugiApp {
                         new_space(),
                         MenuAction::ui(
                             "icons/ui/sliders-horizontal.svg",
-                            "设置",
+                            if crate::updates::available(cx) {
+                                "设置 · 有新版本"
+                            } else {
+                                "设置"
+                            },
                             |this, w, cx| this.settings(w, cx),
                         )
                         .key("Ctrl ,"),
@@ -948,7 +953,7 @@ impl MugiApp {
                     }
                 }
                 items.push(new_space());
-                if is_current && !space.today.is_empty() {
+                if is_current && !self.workspace.awake_today().is_empty() {
                     items.push(MenuAction::ui(
                         "icons/ui/archive.svg",
                         "归档所有临时标签页",
@@ -1901,21 +1906,36 @@ impl MugiApp {
             .value()
             .trim()
             .to_lowercase();
-        let filtered: Vec<_> = self
+        let sleeping = self.archive_sleep;
+        let mut asleep: Vec<_> = self
             .workspace
-            .archive
+            .layout()
+            .today
             .iter()
-            .filter(|entry| {
-                if query.is_empty() {
-                    return true;
-                }
-                format!("{} {}", entry.tab.title(), domain(entry.tab.url()))
-                    .to_lowercase()
-                    .contains(&query)
+            .filter_map(|id| {
+                let tab = self.workspace.tabs.get(id)?;
+                Some((tab, tab.suspended_at?))
             })
             .collect();
-
-        let has_archive = !self.workspace.archive.is_empty();
+        let counts = [self.workspace.archive.len(), asleep.len()];
+        let has_archive = counts[usize::from(sleeping)] != 0;
+        let mut filtered = if sleeping {
+            asleep.sort_by_key(|(_, time)| std::cmp::Reverse(*time));
+            asleep
+        } else {
+            self.workspace
+                .archive
+                .iter()
+                .map(|entry| (&entry.tab, entry.time_ms))
+                .collect()
+        };
+        if !query.is_empty() {
+            filtered.retain(|(tab, _)| {
+                format!("{} {}", tab.title(), tab.url())
+                    .to_lowercase()
+                    .contains(&query)
+            });
+        }
         let panel_w = 350.0_f32.min((m.width - 24.0).max(260.0));
         let max_h = (m.height * 0.86).min(550.0).max(200.0);
         let ink = theme.ink;
@@ -1932,17 +1952,21 @@ impl MugiApp {
                     .text_size(px(13.0))
                     .text_color(muted)
                     .child(if query.is_empty() {
-                        "暂无已归档的标签页"
+                        if sleeping {
+                            "暂无休眠标签页"
+                        } else {
+                            "暂无已归档的标签页"
+                        }
                     } else {
                         "没有找到匹配的标签页"
                     }),
             );
         } else {
-            for entry in filtered {
-                let tid = entry.tab.id.clone();
-                let title = entry.tab.title();
-                let icon = icon_for(entry.tab.home.as_deref().unwrap_or_else(|| entry.tab.url()));
-                let ts = relative_time(entry.time_ms);
+            for (tab, time) in filtered {
+                let tid = tab.id.clone();
+                let title = tab.title();
+                let icon = icon_for(tab.home.as_deref().unwrap_or_else(|| tab.url()));
+                let ts = relative_time(time);
                 list = list.child(
                     div()
                         .id(SharedString::from(format!("archive-item-{tid}")))
@@ -1967,7 +1991,11 @@ impl MugiApp {
                         )
                         .child(ui_icon("icons/ui/rotate-ccw.svg", 15.0, muted))
                         .on_click(cx.listener(move |this, _: &ClickEvent, _w, cx| {
-                            this.restore_tab(Some(&tid), cx);
+                            if sleeping {
+                                this.select_tab(&tid, false, cx);
+                            } else {
+                                this.restore_tab(Some(&tid), cx);
+                            }
                         })),
                 );
             }
@@ -1996,12 +2024,41 @@ impl MugiApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(16.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("已归档的标签页"),
-                    )
+                    .child(div().flex().gap(px(4.)).children(
+                        ["归档", "休眠"].into_iter().enumerate().map(|(i, label)| {
+                            let selected = sleeping == (i == 1);
+                            div()
+                                .id(label)
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .px(px(12.))
+                                .h(px(32.))
+                                .rounded(px(8.))
+                                .bg(if selected {
+                                    frame
+                                } else {
+                                    gpui::transparent_black()
+                                })
+                                .text_color(if selected { ink } else { muted })
+                                .text_size(px(14.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(frame))
+                                .child(label)
+                                .child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(muted)
+                                        .child(counts[i].to_string()),
+                                )
+                                .on_click(
+                                    cx.listener(move |a, _, w, cx| {
+                                        a.archive_section(i == 1, w, cx)
+                                    }),
+                                )
+                        }),
+                    ))
                     .child(
                         tool_button(
                             "archive-close-btn",
@@ -2046,7 +2103,7 @@ impl MugiApp {
                     .track_scroll(&self.archive_scroll)
                     .child(list),
             )
-            .when(has_archive, |d| {
+            .when(has_archive && !sleeping, |d| {
                 d.child(
                     div().w_full().flex().justify_end().mt(px(10.0)).child(
                         div()

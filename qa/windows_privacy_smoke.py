@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
+from ctypes.wintypes import POINT
 
 from windows_smoke import ROOT, crowded_profile, user, wait, window
 
@@ -145,6 +146,16 @@ def exercise(server):
         second = new(first, False)
         report('normal-two', 'normal-set', second)
         wait(lambda: all(x in normal_state() for x in (b'normal-set', b'normal-two')))
+        # At y=25 the top toolbar belongs to GPUI. In sidebar mode the
+        # WebView child extends into that same strip.
+        def top_toolbar(hwnd):
+            return user.RealChildWindowFromPoint(hwnd, POINT(600, 25)) == hwnd
+        assert top_toolbar(first) and top_toolbar(second)
+        click(first, 1020, 25)
+        wait(lambda: not top_toolbar(first))
+        time.sleep(.5)
+        assert top_toolbar(second)
+        print('Independent toolbar positions passed', flush=True)
         close(first)
         report('normal-alive', 'normal-set', second)
         close(second)

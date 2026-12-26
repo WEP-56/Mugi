@@ -102,8 +102,17 @@ impl MugiApp {
         t: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let d = self.workspace.downloads.iter().find(|d| d.active());
-        let media = self.media_tabs();
+        let prefs = &self.workspace.preferences;
+        let d = if prefs.hide_download_strip {
+            None
+        } else {
+            self.workspace.downloads.iter().find(|d| d.active())
+        };
+        let media = if prefs.hide_media_strip {
+            Vec::new()
+        } else {
+            self.media_tabs()
+        };
         if d.is_none() && media.is_empty() {
             return None;
         }

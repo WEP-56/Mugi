@@ -6,8 +6,10 @@ use crate::{
 };
 use gpui::{AnyElement, Div, FontWeight, img, rgb, svg};
 use std::time::Instant;
+mod about;
 mod extensions;
 mod passwords;
+mod performance;
 
 #[derive(Default)]
 pub struct Setup {
@@ -516,7 +518,7 @@ impl MugiApp {
         if self.in_setup() {
             self.setup.step == 5
         } else {
-            matches!(self.panel, Some(Panel::Settings)) && self.setup.tab == 6
+            matches!(self.panel, Some(Panel::Settings)) && matches!(self.setup.tab, 6 | 8)
         }
     }
 
@@ -854,27 +856,72 @@ impl MugiApp {
         card
     }
     pub fn settings_popup(&self, t: &Theme, w: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let mut tabs = row();
-        for (i, name) in ["常规", "导入", "默认浏览器", "数据与下载", "密码", "扩展"]
-            .into_iter()
-            .enumerate()
-        {
-            tabs = tabs.child(button(name, self.setup.tab == i, t, cx, move |a, w, cx| {
-                if a.setup.tab == i {
-                    return;
-                }
-                a.setup.passwords = None;
-                w.focus(&a.focus_handle, cx);
-                if i == 4 {
-                    a.open_passwords(w, cx);
-                    return;
-                }
-                if i == 1 {
-                    a.scan_sources(cx);
-                }
-                a.setup.tab = i;
-                a.setup.confirm = false;
-            }))
+        let width = (f32::from(w.viewport_size().width) - 24.).clamp(320., 744.);
+        let height = (f32::from(w.viewport_size().height) - 24.).clamp(280., 610.);
+        let compact = width < 670.;
+        let mut tabs = column().gap(px(4.)).w_full();
+        let sections = [
+            ("常规", "icons/ui/sliders-horizontal.svg"),
+            ("导入", "icons/ui/folder-open.svg"),
+            ("默认浏览器", "icons/ui/globe-2.svg"),
+            ("数据与下载", "icons/ui/download.svg"),
+            ("密码", "icons/ui/key.svg"),
+            ("扩展", "icons/ui/box.svg"),
+            ("Gumi", "icons/ui/orbit.svg"),
+            ("性能", "icons/ui/moon.svg"),
+            ("关于", "icons/ui/circle.svg"),
+        ];
+        for i in [0, 7, 3, 4, 5, 1, 2, 6, 8] {
+            let (name, icon) = sections[i];
+            let selected = self.setup.tab == i;
+            let color = if selected { t.ink } else { t.muted };
+            let hover = t.hover;
+            tabs = tabs.child(
+                row()
+                    .id(name)
+                    .w_full()
+                    .h(px(39.))
+                    .flex_none()
+                    .gap(px(10.))
+                    .px(px(if compact { 6. } else { 12. }))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .when(selected, |d| {
+                        d.bg(t.surface).font_weight(FontWeight::SEMIBOLD)
+                    })
+                    .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+                    .when(compact, |d| d.justify_center())
+                    .when(!compact, |d| {
+                        if i == 8 {
+                            d.child(mugi_mark(17., color))
+                        } else {
+                            d.child(ui_icon(icon, 17., color))
+                        }
+                    })
+                    .text_size(px(if compact { 12. } else { 14. }))
+                    .text_color(color)
+                    .child(name)
+                    .when(i == 8 && updates::available(cx), |d| {
+                        d.child(div().size(px(7.)).rounded_full().bg(rgb(0x45b985)))
+                    })
+                    .on_click(cx.listener(move |a, _, w, cx| {
+                        if a.setup.tab == i {
+                            return;
+                        }
+                        a.setup.passwords = None;
+                        w.focus(&a.focus_handle, cx);
+                        if i == 4 {
+                            a.open_passwords(w, cx);
+                            return;
+                        }
+                        if i == 1 {
+                            a.scan_sources(cx);
+                        }
+                        a.setup.tab = i;
+                        a.setup.confirm = false;
+                        cx.notify();
+                    })),
+            )
         }
         let content = match self.setup.tab {
             0 => self
@@ -897,20 +944,36 @@ impl MugiApp {
                         })),
                 )
                 .child(note(
-                    "网页跟随 Mugi 外观。开启后也会调暗浅色网页，可在网站菜单单独关闭。",
+                    "开启后会调暗浅色网页。关闭后，网站仍可使用自己的深色主题。",
                     t,
                 ))
-                .child(line("Gumi").child(button(
-                    if self.workspace.preferences.gumi {
-                        "照顾 Gumi  ›"
-                    } else {
-                        "领养 Gumi  ›"
-                    },
-                    false,
-                    t,
-                    cx,
-                    |a, _, _| a.setup.tab = 6,
-                )))
+                .children(
+                    [("侧栏显示媒体播放栏", true), ("侧栏显示下载进度栏", false)]
+                        .into_iter()
+                        .map(|(label, media)| {
+                            let prefs = &self.workspace.preferences;
+                            let hidden = if media {
+                                prefs.hide_media_strip
+                            } else {
+                                prefs.hide_download_strip
+                            };
+                            row()
+                                .id(label)
+                                .cursor_pointer()
+                                .h(px(35.))
+                                .child(div().flex_1().child(label))
+                                .child(crate::components::menu_switch(!hidden, t))
+                                .on_click(cx.listener(move |a, _, _, cx| {
+                                    let prefs = &mut a.workspace.preferences;
+                                    if media {
+                                        prefs.hide_media_strip ^= true;
+                                    } else {
+                                        prefs.hide_download_strip ^= true;
+                                    }
+                                    cx.notify();
+                                }))
+                        }),
+                )
                 .child(line("首次设置").child(button(
                     "重新运行首次引导",
                     false,
@@ -919,7 +982,7 @@ impl MugiApp {
                     Self::replay_setup,
                 ))),
             6 => {
-                let mut tricks = row().justify_center();
+                let mut tricks = row().flex_wrap().justify_center();
                 for (label, action) in [
                     ("踩奶", "knead"),
                     ("洗脸", "wash"),
@@ -941,6 +1004,8 @@ impl MugiApp {
                         t,
                     ))
             }
+            7 => self.performance_view(t, cx),
+            8 => self.about_view(t, cx),
             1 => self.import_view(t, cx),
             2 => self.default_view(t, w, cx),
             4 => self.passwords_view(t, cx),
@@ -982,31 +1047,78 @@ impl MugiApp {
                     t,
                 )),
         };
-        column()
+        let pad = if compact { 12. } else { 24. };
+        div()
+            .flex()
             .id("settings-popup")
             .child(self.overlay_marker(18., t.surface))
-            .w(px(if self.setup.tab == 5 { 566. } else { 508. }))
-            .max_w(px((f32::from(w.viewport_size().width) - 24.).max(290.)))
-            .p(px(22.))
-            .gap(px(17.))
+            .w(px(width))
+            .h(px(height))
             .rounded(px(18.))
+            .overflow_hidden()
             .bg(t.surface)
             .shadow(t.float_shadow())
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
-                row()
-                    .child(mugi_mark(23., t.ink))
-                    .child(div().flex_1().text_size(px(18.)).child("设置"))
-                    .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
+                column()
+                    .flex_none()
+                    .h_full()
+                    .w(px(if compact { 94. } else { 166. }))
+                    .bg(t.frame)
+                    .px(px(if compact { 6. } else { 12. }))
+                    .py(px(16.))
+                    .child(
+                        row()
+                            .pl(px(if compact { 5. } else { 12. }))
+                            .h(px(36.))
+                            .flex_none()
+                            .child(mugi_mark(20., t.ink))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(16.))
+                                    .child("设置"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("settings-nav")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(tabs),
+                    ),
             )
-            .child(tabs.flex_wrap())
             .child(
-                div()
-                    .id("settings-body")
-                    .max_h(px((f32::from(w.viewport_size().height) - 178.).max(112.)))
-                    .overflow_y_scroll()
-                    .child(content.min_h(px(304.))),
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .gap(px(14.))
+                    .px(px(pad))
+                    .py(px(16.))
+                    .child(
+                        row()
+                            .h(px(36.))
+                            .flex_none()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .text_size(px(19.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(sections[self.setup.tab].0),
+                            )
+                            .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
+                    )
+                    .child(
+                        div()
+                            .id(("settings-body", self.setup.tab))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(content.w_full().pb(px(8.))),
+                    ),
             )
             .into_any_element()
     }

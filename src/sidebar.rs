@@ -115,7 +115,7 @@ impl MugiApp {
         let overflow = visible.len() < spaces.len();
         let current_space_id = self.workspace.current.clone();
         let pinned_ids = space.pinned.clone();
-        let today_ids = space.today.clone();
+        let today_ids = self.workspace.awake_today();
 
         let mut container = div()
             .id("mugi-sidebar")

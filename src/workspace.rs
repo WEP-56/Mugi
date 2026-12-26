@@ -42,6 +42,9 @@ pub struct Tab {
     pub name: Option<String>,
     pub home: Option<String>,
     pub sleeping: bool,
+    // Unlike a closed pin, this tab retains its live document until restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suspended_at: Option<u64>,
 }
 
 impl Tab {
@@ -215,6 +218,14 @@ pub struct Preferences {
     pub gumi_coat: usize,
     #[serde(default)]
     pub native_colors_only: bool,
+    #[serde(default)]
+    pub hide_media_strip: bool,
+    #[serde(default)]
+    pub hide_download_strip: bool,
+    #[serde(default)]
+    pub performance: crate::performance::Settings,
+    #[serde(default)]
+    pub disable_update_check: bool,
     pub onboarding: bool,
     pub reduced: bool,
     pub start_empty: bool,
@@ -251,6 +262,8 @@ pub struct SpaceData {
     pub disable_web_passwords: bool,
     #[serde(default)]
     pub dark_exceptions: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub keep_awake: std::collections::BTreeSet<String>,
     #[serde(default)]
     pub downloads: Vec<crate::activity::Download>,
     #[serde(skip)]
@@ -332,16 +345,13 @@ impl Workspace {
     }
 
     pub fn uid(&mut self, prefix: &str) -> String {
-        if self.is_private() {
-            self.next_seq += 1;
-            return format!("private-{prefix}-{}", self.next_seq);
-        }
         // Two window events can allocate IDs before the next GPUI notification.
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         use std::sync::atomic::Ordering::Relaxed;
         NEXT.fetch_max(self.next_seq, Relaxed);
         self.next_seq = NEXT.fetch_add(1, Relaxed) + 1;
-        format!("{prefix}-{}", self.next_seq)
+        let scope = if self.is_private() { "private-" } else { "" };
+        format!("{scope}{prefix}-{}", self.next_seq)
     }
 
     pub fn initial() -> Self {
@@ -366,6 +376,8 @@ impl Workspace {
     pub fn new_window(&self) -> Self {
         let mut w = Self::empty();
         w.current = self.current.clone();
+        // Inherit the toolbar once. Later layout changes belong to this window.
+        w.toolbar_mode = self.toolbar_mode;
         w.sync_shared(self);
         w
     }
@@ -386,7 +398,8 @@ impl Workspace {
         }
         self.next_seq = self.next_seq.max(source.next_seq);
         changed |= sync(&mut self.theme, &source.theme);
-        changed |= sync(&mut self.toolbar_mode, &source.toolbar_mode);
+        let mut sleep_changed =
+            self.preferences.performance.enabled != source.preferences.performance.enabled;
         changed |= sync(&mut self.preferences, &source.preferences);
         if !self
             .spaces
@@ -418,18 +431,30 @@ impl Workspace {
             changed |= sync(&mut space.name, &other.name);
             changed |= sync(&mut space.icon, &other.icon);
             changed |= sync(&mut space.color, &other.color);
-            let to = self.data.entry(space.id.clone()).or_default();
             let from = &source.data[&space.id];
+            let to = self
+                .data
+                .entry(space.id.clone())
+                .or_insert_with(|| SpaceData {
+                    bookmarks_expanded: from.bookmarks_expanded,
+                    ..Default::default()
+                });
             changed |= sync(&mut to.favorites_initialized, &from.favorites_initialized);
             changed |= sync(&mut to.favorites, &from.favorites);
-            changed |= sync(&mut to.bookmarks, &from.bookmarks);
-            changed |= sync(&mut to.bookmarks_expanded, &from.bookmarks_expanded);
+            changed |= sync_bookmarks(&mut to.bookmarks, &from.bookmarks);
             changed |= sync(&mut to.icons, &from.icons);
             changed |= sync(&mut to.visits, &from.visits);
             changed |= sync(&mut to.archive, &from.archive);
             changed |= sync(&mut to.downloads, &from.downloads);
             changed |= sync(&mut to.disable_web_passwords, &from.disable_web_passwords);
+            if sync(&mut to.keep_awake, &from.keep_awake) {
+                sleep_changed = true;
+                changed = true;
+            }
             changed |= sync(&mut to.dark_exceptions, &from.dark_exceptions);
+        }
+        if sleep_changed {
+            self.apply_sleep_preferences();
         }
         changed
     }
@@ -578,6 +603,22 @@ impl Workspace {
         out
     }
 
+    pub fn awake_today(&self) -> Vec<String> {
+        self.layout()
+            .today
+            .iter()
+            .filter(|id| self.tabs.get(*id).is_some_and(|t| t.suspended_at.is_none()))
+            .cloned()
+            .collect()
+    }
+
+    pub fn awake_tab_ids(&self) -> Vec<String> {
+        self.current_tab_ids()
+            .into_iter()
+            .filter(|id| self.tabs.get(id).is_some_and(|t| t.suspended_at.is_none()))
+            .collect()
+    }
+
     pub fn current_tab_ids(&self) -> Vec<String> {
         self.tab_ids_for_space(self.layout())
     }
@@ -632,6 +673,7 @@ impl Workspace {
         }
         if let Some(tab) = self.tabs.get_mut(id) {
             tab.sleeping = false;
+            tab.suspended_at = None;
         }
         let folder_id = self.locate(id);
         let space = self.layout_mut();
@@ -693,6 +735,7 @@ impl Workspace {
                 name,
                 home,
                 sleeping: false,
+                suspended_at: None,
             },
         );
         if list == "today" {
@@ -717,7 +760,7 @@ impl Workspace {
 
     fn repair_selection(&mut self, preferred: Option<String>) {
         let ids: Vec<_> = self
-            .current_tab_ids()
+            .awake_tab_ids()
             .into_iter()
             .filter(|id| self.tabs.get(id).is_some_and(|t| !t.sleeping))
             .collect();
@@ -862,7 +905,37 @@ impl Workspace {
         self.repair_selection(None);
     }
 
+    pub fn can_transfer(&self, id: &str, target: &Self) -> bool {
+        self.is_private() == target.is_private()
+            && self.locate(id).is_some()
+            && self.tabs.contains_key(id)
+            && target
+                .data
+                .get(&self.current)
+                .is_some_and(|d| !d.tabs.contains_key(id))
+    }
+
+    pub fn transfer_tab(&mut self, id: &str, target: &mut Self) {
+        assert!(self.can_transfer(id, target));
+        let pinned = self.locate(id).as_deref() != Some("today");
+        let tab = self.tabs[id].clone();
+        self.remove_tabs(&[id.to_owned()], false);
+        target.current.clone_from(&self.current);
+        target.tabs.insert(id.to_owned(), tab);
+        let layout = target.layout_mut();
+        let list = if pinned {
+            &mut layout.pinned
+        } else {
+            &mut layout.today
+        };
+        list.insert(0, id.to_owned());
+        target.activate(id, false);
+    }
+
     pub fn close_tabs(&mut self, ids: &[String]) {
+        self.remove_tabs(ids, true);
+    }
+    fn remove_tabs(&mut self, ids: &[String], archive: bool) {
         let mut neighbor = None;
         let active_before = self.layout().active.clone();
         let current_space_id = self.current.clone();
@@ -907,6 +980,7 @@ impl Workspace {
                 }
             }
             if let Some(tab) = self.tabs.remove(id)
+                && archive
                 && !self.is_private()
             {
                 self.archive.insert(
@@ -937,6 +1011,7 @@ impl Workspace {
         let mut tab = self.archive.remove(idx).tab;
         tab.home = None;
         tab.sleeping = false;
+        tab.suspended_at = None;
         let tab_id = tab.id.clone();
         self.tabs.insert(tab_id.clone(), tab);
         self.layout_mut().today.insert(0, tab_id.clone());
@@ -1200,6 +1275,49 @@ impl Workspace {
     }
 }
 
+// Expansion is stored in the tree for session restore, but belongs to the
+// window. Avoid cloning the tree on every notification when only folds differ.
+fn sync_bookmarks(local: &mut Vec<BookmarkNode>, source: &[BookmarkNode]) -> bool {
+    fn same_content(a: &[BookmarkNode], b: &[BookmarkNode]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| match (a, b) {
+                (BookmarkNode::Folder(a), BookmarkNode::Folder(b)) => {
+                    a.id == b.id && a.name == b.name && same_content(&a.children, &b.children)
+                }
+                _ => a == b,
+            })
+    }
+    if same_content(local, source) {
+        return false;
+    }
+
+    // Match by ID even when a folder was moved to a different parent.
+    fn remember<'a>(nodes: &'a [BookmarkNode], folds: &mut HashMap<&'a str, bool>) {
+        for node in nodes {
+            if let BookmarkNode::Folder(f) = node {
+                folds.insert(&f.id, f.expanded);
+                remember(&f.children, folds);
+            }
+        }
+    }
+    fn restore(nodes: &mut [BookmarkNode], folds: &HashMap<&str, bool>) {
+        for node in nodes {
+            if let BookmarkNode::Folder(f) = node {
+                if let Some(open) = folds.get(f.id.as_str()) {
+                    f.expanded = *open;
+                }
+                restore(&mut f.children, folds);
+            }
+        }
+    }
+    let mut folds = HashMap::new();
+    remember(local, &mut folds);
+    let mut next = source.to_vec();
+    restore(&mut next, &folds);
+    *local = next;
+    true
+}
+
 fn find_bookmark_node<'a>(nodes: &'a [BookmarkNode], id: &str) -> Option<&'a BookmarkNode> {
     for node in nodes {
         if node.id() == id {
@@ -1385,6 +1503,34 @@ fn collect_all_bookmarks(
 mod window_tests {
     use super::*;
     #[test]
+    fn transfer_repairs_split_and_preserves_space_and_pins() {
+        let mut a = Workspace::initial();
+        let one = a.open_tab("https://a.test".into(), "today", false, None);
+        let two = a.open_tab("https://b.test".into(), "pinned", true, Some("B".into()));
+        let mut b = a.new_window();
+        b.create_space("Other".into(), SpaceIcon::Box);
+        assert!(!a.can_transfer(&two, &Workspace::private()));
+        a.transfer_tab(&two, &mut b);
+        assert_eq!(a.layout().active, one);
+        assert!(a.layout().split.is_none() && a.archive.is_empty() && !a.tabs.contains_key(&two));
+        assert_eq!(b.current, a.current);
+        assert_eq!(b.layout().active, two);
+        assert_eq!(b.locate(&two).as_deref(), Some("pinned"));
+        assert_eq!(b.tabs[&two].name.as_deref(), Some("B"));
+        b.transfer_tab(&two, &mut a);
+        assert!(b.tabs.is_empty() && b.layout().active.is_empty());
+        assert_eq!(a.tabs.len(), 2);
+    }
+    #[test]
+    fn private_window_transfers_keep_both_tabs() {
+        let (mut a, mut b) = (Workspace::private(), Workspace::private());
+        let id = a.open_tab("https://a.test".into(), "today", false, None);
+        b.open_tab("https://b.test".into(), "today", false, None);
+        a.transfer_tab(&id, &mut b);
+        assert_eq!(b.tabs.len(), 2);
+        assert!(a.tabs.is_empty() && a.archive.is_empty());
+    }
+    #[test]
     fn private_tabs_have_no_space_archive_or_persistent_snapshot() -> anyhow::Result<()> {
         let mut normal = Workspace::initial();
         normal.open_tab("https://ordinary.test".into(), "today", false, None);
@@ -1409,6 +1555,50 @@ mod window_tests {
         assert!(store.save(&private).is_err());
         Ok(())
     }
+    #[test]
+    fn bookmark_folds_stay_local_across_content_changes() {
+        let mut a = Workspace::initial();
+        let parent = a.create_bookmark_folder("Parent".into(), "bm-root");
+        let child = a.create_bookmark_folder("Child".into(), &parent);
+        a.set_all_bookmark_folders_expanded(false);
+        a.bookmarks_expanded = false;
+        let mut b = a.new_window();
+        assert!(!b.bookmarks_expanded && !b.find_bookmark_folder(&child).unwrap().expanded);
+        b.set_all_bookmark_folders_expanded(true);
+        assert!(!a.sync_shared(&b));
+        assert!(!b.sync_shared(&a));
+        assert!(b.bookmarks_expanded && b.find_bookmark_folder(&child).unwrap().expanded);
+        let link = b.add_bookmark_item("Test".into(), "https://test.example".into(), &child);
+        b.move_bookmark(&child, "bm-root", Some(0));
+        assert!(a.sync_shared(&b));
+        assert!(!a.bookmarks_expanded);
+        assert!(!a.find_bookmark_folder(&parent).unwrap().expanded);
+        assert!(!a.find_bookmark_folder(&child).unwrap().expanded);
+        assert_eq!(a.find_bookmark_parent(&child), Some(("bm-root".into(), 0)));
+        assert!(a.find_bookmark_link(&link).is_some());
+        a.remove_bookmark_node(&link);
+        assert!(b.sync_shared(&a));
+        assert!(b.find_bookmark_link(&link).is_none());
+        assert!(b.bookmarks_expanded && b.find_bookmark_folder(&child).unwrap().expanded);
+        assert!(!a.sync_shared(&b));
+    }
+
+    #[test]
+    fn toolbar_position_is_inherited_once_and_stays_local() {
+        let mut a = Workspace::initial();
+        a.toolbar_mode = ToolbarMode::Sidebar;
+        let mut b = a.new_window();
+        assert_eq!(b.toolbar_mode, ToolbarMode::Sidebar);
+        b.toolbar_mode = ToolbarMode::Top;
+        assert!(!a.sync_shared(&b));
+        assert_eq!(a.toolbar_mode, ToolbarMode::Sidebar);
+        a.preferences.hide_download_strip = true;
+        assert!(b.sync_shared(&a));
+        assert!(b.preferences.hide_download_strip);
+        assert_eq!(b.toolbar_mode, ToolbarMode::Top);
+        assert_eq!(b.new_window().toolbar_mode, ToolbarMode::Top);
+    }
+
     #[test]
     fn ordinary_windows_share_bookmarks_and_keep_their_own_tabs() -> anyhow::Result<()> {
         let mut a = Workspace::initial();

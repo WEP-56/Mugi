@@ -111,6 +111,7 @@ impl Store {
             w.data.insert(id.clone(), data);
             store.last.insert(id, raw);
         }
+        w.apply_sleep_preferences();
         Ok((store, w))
     }
     pub fn icon_backfill_jobs(&self, w: &Workspace) -> Vec<(String, PathBuf, Vec<String>)> {
@@ -296,6 +297,23 @@ mod tests {
         assert!(!w.disable_web_passwords);
         assert!(w.data[&first].disable_web_passwords);
         fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[test]
+    fn sidebar_preferences_are_independent_and_persist() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut store, mut w) = Store::open(dir.path().into())?;
+        assert!(!w.preferences.hide_media_strip && !w.preferences.hide_download_strip);
+        w.preferences.hide_media_strip = true;
+        store.save(&w)?;
+        let (_, mut w) = Store::open(dir.path().into())?;
+        assert!(w.preferences.hide_media_strip && !w.preferences.hide_download_strip);
+        w.preferences.hide_media_strip = false;
+        w.preferences.hide_download_strip = true;
+        store.save(&w)?;
+        let (_, w) = Store::open(dir.path().into())?;
+        assert!(!w.preferences.hide_media_strip && w.preferences.hide_download_strip);
         Ok(())
     }
 

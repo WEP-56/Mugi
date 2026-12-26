@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import tomllib
 from PIL import Image
 from windows_smoke import ROOT, crowded_profile, user, wait, window, RECT, seen
 
@@ -58,22 +59,27 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as server:
         time.sleep(.8)
         assert capture('page').getpixel((1100,520))[0]<60 and '/dark=true' in seen
         click(20,24);click(75,277);capture('settings')
-        click(682,294)
+        click(799,178)
         wait(lambda:'/dark=false' in seen)
         assert capture('light').getpixel((1100,520))[0]>220
-        click(745,294)
+        click(865,178)
         wait(lambda:seen.count('/dark=true')==2)
-        click(846,482)
+        click(963,366)
         assert capture('native').getpixel((1100,520))[0]>220
-        click(846,482)
-        click(835,190);click(548,24);capture('site')
+        click(963,447)
+        click(963,493)
+        def prefs():
+            return tomllib.loads((profile/'Mugi/spaces.toml').read_text(encoding='utf8'))['preferences']
+        wait(lambda: prefs()['hide_media_strip'] and prefs()['hide_download_strip'])
+        click(963,366)
+        click(951,128);click(548,24);capture('site')
         click(695,155)
         assert capture('exception').getpixel((1100,520))[0]>220
         click(548,24);click(695,155)
         assert capture('restored').getpixel((1100,520))[0]<60
         assert seen.count('/')==1
         click(548,24);click(664,264);capture('accounts')
-        click(820,442);capture('form')
+        click(935,319);capture('form')
         type_text('tester@example.test')
         user.PostMessageW(hwnd,256,9,0x000F0001)  # Tab through the window message loop.
         user.PostMessageW(hwnd,257,9,0xC00F0001)
@@ -81,7 +87,7 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as server:
         sample='Synthetic-Only-4821'
         type_text(sample)
         capture('masked')
-        click(830,536);saved=capture('saved')
+        click(950,395);saved=capture('saved')
         folder=profile/'Mugi/spaces/space-1'
         db_path=folder/'passwords.sqlite3'
         with sqlite3.connect(db_path.as_uri()+'?mode=ro',uri=True) as db:
@@ -90,13 +96,13 @@ with http.server.ThreadingHTTPServer(('127.0.0.1',0),Page) as server:
             data=path.read_bytes()
             assert all(sample.encode(enc) not in data for enc in ['utf-8','utf-16le'])
         # Text and icon of the first account row, clear of buttons and cursors.
-        row=(410,471,650,520)
+        row=(459,355,690,405)
         original=saved.crop(row).tobytes()
-        click(525,438);type_text('tester')
+        click(567,319);type_text('tester')
         assert capture('matched').crop(row).tobytes()==original
         type_text('nomatch')
         assert capture('filtered').crop(row).tobytes()!=original
-        click(430,245);click(755,243)
+        click(330,178);click(330,307)
         assert capture('reopened').crop(row).tobytes()==original
         print('Theme switching, per-site exception, and password entry passed')
     finally:

@@ -75,15 +75,15 @@ def exercise(base, profile, mode='install'):
         # Scan the left padding of primary buttons. The panel moves when the
         # Tampermonkey compatibility note appears and while downloading.
         img = frame()
-        if img.getpixel((355, 400)) != img.getpixel((355, 404)) or not 48 <= img.getpixel((355, 400))[0] <= 64:
+        if img.getpixel((435, 400)) != img.getpixel((435, 404)) or not 48 <= img.getpixel((435, 400))[0] <= 64:
             return []
-        ys = [y for y in range(240, 680) if min(img.getpixel((x, y))) > 210]
+        ys = [y for y in range(166, 680) if min(img.getpixel((x, y))) > 210]
         return [y + 13 for y in ys if y - 1 not in ys and all(y + i in ys for i in range(25))]
 
     def settings():
         click(20, 24)
         click(75, 277)
-        click(818, 243)
+        click(340, 350)
 
     def page(fragment):
         try:
@@ -119,14 +119,14 @@ def exercise(base, profile, mode='install'):
         for i in range(3 if mode == 'install' else 0):
             local_page()
             settings()
-            rows = buttons(815)
+            rows = buttons(904)
             assert len(rows) == 3 - i, rows
-            click(846, rows[0])
+            click(936, rows[0])
             def installed():
-                if not buttons(657) and not 48 <= frame().getpixel((355, 400))[0] <= 64:
+                if not buttons(746) and not 48 <= frame().getpixel((435, 400))[0] <= 64:
                     time.sleep(1)
                     settings()
-                return len(buttons(657)) == i + 1
+                return len(buttons(746)) == i + 1
             wait(installed, 220)
             entry = json.loads(catalog.read_bytes())[-1]
             assert entry['enabled']
@@ -141,9 +141,9 @@ def exercise(base, profile, mode='install'):
             popups = popups[:1]
         for i, popup in enumerate(popups):
             settings()
-            rows = buttons(657)
+            rows = buttons(746)
             assert len(rows) == len(popups), rows
-            click(677, rows[i])
+            click(766, rows[i])
             target = wait(lambda: page(popup))
             wait(lambda: evaluate(target, 'document.body?.innerText.length > 15'))
             assert evaluate(target, "JSON.parse(sessionStorage.getItem('mugi.tab')).url") == base

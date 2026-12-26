@@ -8,10 +8,35 @@ use tempfile::TempDir;
 pub(crate) struct Windows {
     normal: Vec<(WindowId, WeakEntity<MugiApp>)>,
     private: Weak<TempDir>,
+    private_views: Vec<(WindowId, WeakEntity<MugiApp>)>,
+    display: DisplayPrefs,
     writer: Option<session::Worker>,
     cleanup: Vec<std::thread::JoinHandle<()>>,
 }
 impl Global for Windows {}
+
+// Private windows have no settings editor and never join session sync.
+#[derive(Default, Clone, Copy, PartialEq)]
+struct DisplayPrefs {
+    native_colors_only: bool,
+    hide_media_strip: bool,
+    hide_download_strip: bool,
+}
+impl DisplayPrefs {
+    fn from_workspace(w: &Workspace) -> Self {
+        let p = &w.preferences;
+        Self {
+            native_colors_only: p.native_colors_only,
+            hide_media_strip: p.hide_media_strip,
+            hide_download_strip: p.hide_download_strip,
+        }
+    }
+    fn apply(self, w: &mut Workspace) {
+        w.preferences.native_colors_only = self.native_colors_only;
+        w.preferences.hide_media_strip = self.hide_media_strip;
+        w.preferences.hide_download_strip = self.hide_download_strip;
+    }
+}
 
 fn open(
     app: &mut App,
@@ -55,7 +80,9 @@ fn open(
 }
 
 pub fn start(app: &mut App, launches: async_channel::Receiver<String>) {
+    wordmarks::start(app);
     app.set_global(Windows::default());
+    app.set_global(updates::State::default());
     // GPUI fires on_window_closed before it releases the root entity. Let
     // release_session close controllers and enqueue cleanup before quitting.
     app.set_quit_mode(gpui::QuitMode::Explicit);
@@ -83,10 +110,16 @@ pub fn start(app: &mut App, launches: async_channel::Receiver<String>) {
     .detach();
     let first = open(app, None, true);
     app.spawn(async move |cx| {
-        if let Err(error) = first.await {
-            cx.update(|app| app.quit());
-            return Err(error);
-        }
+        let initial = first.await.inspect_err(|_| cx.update(|app| app.quit()))?;
+        // Only the first window of the process starts an automatic check.
+        cx.update(|app| {
+            if initial
+                .read(app)
+                .is_ok_and(|a| !a.workspace.preferences.disable_update_check)
+            {
+                updates::check(app);
+            }
+        });
         // A forwarded link always belongs to an ordinary window, even if the
         // last ordinary window was closed while a private window stayed open.
         while let Ok(url) = launches.recv().await {
@@ -169,7 +202,12 @@ impl MugiApp {
         cx: &mut Context<Self>,
     ) -> (Option<storage::Store>, Workspace, extensions::Manager) {
         if private {
-            return (None, Workspace::private(), Default::default());
+            let mut workspace = Workspace::private();
+            let weak = cx.weak_entity();
+            let windows = cx.global_mut::<Windows>();
+            windows.display.apply(&mut workspace);
+            windows.private_views.push((window_id, weak));
+            return (None, workspace, Default::default());
         }
         let source = cx
             .global::<Windows>()
@@ -197,6 +235,7 @@ impl MugiApp {
             workspace.layout_mut().active.clear();
             workspace.layout_mut().split = None;
         }
+        Self::sync_display(&workspace, cx);
         (store, workspace, extensions::Manager::new())
     }
     pub fn install_writer(mut db: storage::Store, cx: &mut Context<Self>) {
@@ -252,7 +291,24 @@ impl MugiApp {
             writer.save(snapshot);
         }
     }
+    fn sync_display(workspace: &Workspace, cx: &mut Context<Self>) {
+        let display = DisplayPrefs::from_workspace(workspace);
+        let windows = cx.global_mut::<Windows>();
+        if windows.display == display {
+            return;
+        }
+        windows.display = display;
+        for (_, view) in windows.private_views.clone() {
+            let _ = view.update(cx, |app, cx| {
+                display.apply(&mut app.workspace);
+                app.sync_web_colors();
+                cx.notify();
+            });
+        }
+    }
+
     pub fn observe_session(&mut self, cx: &mut Context<Self>) {
+        Self::sync_display(&self.workspace, cx);
         for peer in self.normal_peers(cx) {
             peer.update(cx, |other, cx| {
                 let theme_changed = other.workspace.theme != self.workspace.theme;
@@ -285,6 +341,9 @@ impl MugiApp {
             let _ = page.host.close();
         }
         if let Some(private) = self.private.take() {
+            cx.global_mut::<Windows>()
+                .private_views
+                .retain(|(id, _)| *id != self.window_id);
             if let Ok(dir) = Rc::try_unwrap(private) {
                 // WebView2 releases file handles after the controllers close.
                 let jobs = &mut cx.global_mut::<Windows>().cleanup;
@@ -326,5 +385,137 @@ impl MugiApp {
                 writer.finish();
             }
         }
+    }
+}
+
+impl MugiApp {
+    pub fn drop_outside(
+        &mut self,
+        item: drag::Item,
+        pos: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        use windows::Win32::{
+            Foundation::POINT,
+            Graphics::Gdi::ClientToScreen,
+            UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint},
+        };
+        let Some(source) = self.native_window else {
+            return;
+        };
+        if item.url.is_some() || item.space != self.workspace.current || self.closing {
+            return;
+        }
+        let bookmark = self.workspace.find_bookmark_link(&item.id);
+        if bookmark.is_none() && !self.workspace.tabs.contains_key(&item.id) {
+            return;
+        }
+        let scale = window.scale_factor();
+        let mut pt = POINT {
+            x: (f32::from(pos.x) * scale).round() as i32,
+            y: (f32::from(pos.y) * scale).round() as i32,
+        };
+        if !unsafe { ClientToScreen(source, &mut pt) }.as_bool() {
+            return;
+        }
+        let root = unsafe { GetAncestor(WindowFromPoint(pt), GA_ROOT) };
+        if root == source || root.0.is_null() {
+            return;
+        }
+        let target = cx
+            .windows()
+            .into_iter()
+            .filter(|h| h.window_id() != self.window_id)
+            .filter_map(|h| h.downcast::<Self>())
+            .find(|h| h.read(cx).is_ok_and(|a| a.native_window == Some(root)));
+        // A bookmark opens in the destination profile. It never moves the
+        // source item or creates a window when dropped on the desktop.
+        if let Some(bookmark) = bookmark {
+            let (Some(handle), Some(url)) = (target, drag::link(&bookmark.url)) else {
+                return;
+            };
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |dest, window, cx| {
+                    if dest.closing || dest.in_setup() || dest.activity.fullscreen.active() {
+                        return;
+                    }
+                    dest.close_panel(cx);
+                    dest.editing = None;
+                    dest.open_bookmark(&url, Some(&bookmark.title), BookmarkOpenTarget::New, cx);
+                    window.activate_window();
+                });
+            });
+            return;
+        }
+        // Never silently turn a missed hit on one of our own controls into a tear-off.
+        let mut process = 0;
+        unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(
+                root,
+                Some(&mut process),
+            );
+        }
+        if target.is_none() && process == std::process::id() {
+            return;
+        }
+        let private = self.private.clone();
+        cx.spawn(async move |weak, cx| {
+            let handle = match target {
+                Some(existing) => Ok(existing),
+                None => cx.update(|app| open(app, private, false)).await,
+            };
+            let result = handle.and_then(|h| {
+                h.update(cx, |dest, w, cx| -> Result<()> {
+                    anyhow::ensure!(
+                        !dest.closing && !dest.in_setup() && !dest.activity.fullscreen.active(),
+                        "目标窗口暂时无法接收标签"
+                    );
+                    let parent = hwnd(w)?;
+                    let id = item.id;
+                    let (page, pending) = weak.update(cx, |src, cx| -> Result<_> {
+                        anyhow::ensure!(
+                            src.private.is_some() == dest.private.is_some(),
+                            "普通窗口和无痕窗口之间不能移动标签"
+                        );
+                        anyhow::ensure!(
+                            !src.closing
+                                && src.workspace.current == item.space
+                                && src.workspace.can_transfer(&id, &dest.workspace),
+                            "标签或空间已改变"
+                        );
+                        if let Some(page) = src.live.get(&id) {
+                            page.host.reparent(parent)?;
+                        }
+                        src.workspace.transfer_tab(&id, &mut dest.workspace);
+                        src.notice = None;
+                        cx.notify();
+                        Ok((src.live.remove(&id), src.shell_gets.remove(&id)))
+                    })??;
+                    dest.close_panel(cx);
+                    dest.editing = None;
+                    dest.notice = None;
+                    if let Some(view) = dest.inactive_views.get_mut(&item.space) {
+                        view.undo = None;
+                    }
+                    if let Some(page) = page {
+                        dest.live.insert(id.clone(), page);
+                        dest.listen_page(id.clone(), w, cx);
+                    }
+                    if let Some(url) = pending {
+                        dest.shell_gets.insert(id.clone(), url);
+                    }
+                    dest.select_tab(&id, false, cx);
+                    w.activate_window();
+                    Ok(())
+                })?
+            });
+            if let Err(error) = result {
+                let _ = weak.update(cx, |src, cx| {
+                    src.show_notice(&format!("无法移动标签 · {error}"), None, cx)
+                });
+            }
+        })
+        .detach();
     }
 }
