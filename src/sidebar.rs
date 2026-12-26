@@ -635,7 +635,7 @@ impl MugiApp {
                 ),
         );
 
-        // Bottom dock: Archive | Space Switcher Icons | Add (no SidebarCat)
+        // Bottom dock: Archive | Space Switcher Icons | Add
         let muted = theme.muted;
         let ink = theme.ink;
         let hover_bg = theme.hover;
@@ -762,6 +762,27 @@ impl MugiApp {
             .when_some(self.activity_strip(compact, theme, cx), |d, strip| {
                 d.child(strip)
             })
+            .when(
+                self.workspace.preferences.gumi
+                    && !self.gumi_new()
+                    && !self.gumi_preview()
+                    && self.workspace.active_tab().is_some()
+                    && !self.activity.fullscreen.active(),
+                |d| {
+                    let h = if compact {
+                        52.
+                    } else {
+                        (m.height * 0.14).clamp(64., 116.)
+                    };
+                    d.child(
+                        div()
+                            .w_full()
+                            .flex_none()
+                            .h(px(h))
+                            .child(self.gumi_scene(crate::gumi_view::Home::Rail)),
+                    )
+                },
+            )
             .child(bottom_dock)
             .into_any_element()
     }

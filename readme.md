@@ -13,6 +13,12 @@
   </tr>
 </table>
 
+## 住在 Mugi 里的猫　<samp>03 / GUMI</samp>
+
+在「设置 → 常规」里领养 Gumi。打开新标签页，移动鼠标逗逗它，按住左键拖动毛线球。开始浏览网页后，它就回到侧栏底部陪你。
+
+<img src="docs/Mugi-Gumi.gif" width="100%" alt="Gumi 在 Mugi 浏览器里的互动演示" title="喵！🐾" />
+
 ## 下载　<samp>WINDOWS · X64</samp>
 
 [GitHub Releases ↗](https://github.com/WEP-56/Mugi/releases/latest)　🐾

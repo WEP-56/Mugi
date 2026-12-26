@@ -259,6 +259,7 @@ impl MugiApp {
                 .any(|space| space.tabs.contains_key(id))
         });
         let in_setup = self.in_setup();
+        let gumi_new = self.gumi_new();
         let space = self.workspace.current_space();
         self.live.retain(|id, p| {
             if !self
@@ -273,6 +274,7 @@ impl MugiApp {
                 return false;
             }
             let visible = !in_setup
+                && !gumi_new
                 && p.space == space.id
                 && (&space.active == id
                     || !self.activity.fullscreen.active()

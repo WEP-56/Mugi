@@ -217,7 +217,7 @@ const STEPS: [&str; 7] = [
     "迁移数据",
     "浏览偏好",
     "默认浏览器",
-    "Mugis",
+    "Gumi",
     "准备就绪",
 ];
 impl MugiApp {
@@ -507,6 +507,107 @@ impl MugiApp {
             .child(items)
             .child(actions)
     }
+    pub fn gumi_preview(&self) -> bool {
+        if self.in_setup() {
+            self.setup.step == 5
+        } else {
+            matches!(self.panel, Some(Panel::Settings)) && self.setup.tab == 5
+        }
+    }
+
+    fn adoption(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let prefs = &self.workspace.preferences;
+        let coat = prefs.gumi_coat.min(6);
+        let mut coats = row().justify_center().gap(px(12.));
+        for (i, color) in [
+            0x26232e, 0xff9d49, 0xfffdf8, 0xffe3ae, 0xc8cfd8, 0xb28462, 0xf3d3b3,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            coats = coats.child(
+                div()
+                    .id(("gumi-coat", i))
+                    .size(px(30.))
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if coat == i {
+                        t.ink
+                    } else {
+                        t.muted.opacity(0.2)
+                    })
+                    .p(px(3.))
+                    .cursor_pointer()
+                    .child(div().size_full().rounded_full().bg(rgb(color)))
+                    .on_click(cx.listener(move |a, _, _, cx| {
+                        a.workspace.preferences.gumi_coat = i;
+                        a.gumi.borrow_mut().play("meow");
+                        cx.notify();
+                    })),
+            );
+        }
+        column()
+            .w(px(if self.in_setup() { 430. } else { 464. }))
+            .max_w(gpui::relative(1.))
+            .items_center()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(166.))
+                    .rounded(px(16.))
+                    .bg(t.frame)
+                    .child(self.gumi_scene(crate::gumi_view::Home::Box)),
+            )
+            .child(coats)
+            .child(note(
+                [
+                    "黑猫",
+                    "橘猫",
+                    "白猫 · 灰色爱心",
+                    "三花",
+                    "美短 · 银虎斑",
+                    "狸花",
+                    "暹罗猫",
+                ][coat],
+                t,
+            ))
+            .child(
+                row()
+                    .justify_center()
+                    .child(button(
+                        if prefs.gumi {
+                            "已领养"
+                        } else {
+                            "领养 Gumi"
+                        },
+                        prefs.gumi,
+                        t,
+                        cx,
+                        |a, _, _| {
+                            a.workspace.preferences.gumi = true;
+                            a.gumi.borrow_mut().play("pounce");
+                        },
+                    ))
+                    .child(button(
+                        if self.in_setup() {
+                            "以后再说"
+                        } else {
+                            "关闭 Gumi"
+                        },
+                        false,
+                        t,
+                        cx,
+                        |a, w, cx| {
+                            a.workspace.preferences.gumi = false;
+                            if a.in_setup() {
+                                a.jump(6, w, cx)
+                            } else {
+                                a.setup.tab = 0;
+                            }
+                        },
+                    )),
+            )
+    }
     fn preferences(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let p = &self.workspace.preferences;
         let dark = t.mode == ThemeMode::Dark;
@@ -794,6 +895,17 @@ impl MugiApp {
                     "网页跟随 Mugi 外观。开启后也会调暗浅色网页，可在网站菜单单独关闭。",
                     t,
                 ))
+                .child(line("Gumi").child(button(
+                    if self.workspace.preferences.gumi {
+                        "照顾 Gumi  ›"
+                    } else {
+                        "领养 Gumi  ›"
+                    },
+                    false,
+                    t,
+                    cx,
+                    |a, _, _| a.setup.tab = 5,
+                )))
                 .child(line("首次设置").child(button(
                     "重新运行首次引导",
                     false,
@@ -801,6 +913,29 @@ impl MugiApp {
                     cx,
                     Self::replay_setup,
                 ))),
+            5 => {
+                let mut tricks = row().justify_center();
+                for (label, action) in [
+                    ("踩奶", "knead"),
+                    ("洗脸", "wash"),
+                    ("挠耳", "earScratch"),
+                    ("扑虫", "peekBug"),
+                    ("打滚", "roll"),
+                ] {
+                    tricks = tricks.child(button(label, false, t, cx, move |a, _, _| {
+                        a.gumi.borrow_mut().play(action)
+                    }));
+                }
+                self.adoption(t, cx)
+                    .when(
+                        !self.workspace.preferences.reduced && !crate::motion::system_reduced(),
+                        |d| d.child(tricks),
+                    )
+                    .child(note(
+                        "在新标签页移动鼠标、按住拖动毛线球，或滚动滚轮逗它玩。",
+                        t,
+                    ))
+            }
             1 => self.import_view(t, cx),
             2 => self.default_view(t, w, cx),
             4 => self.passwords_view(t, cx),
@@ -1245,9 +1380,8 @@ impl MugiApp {
                 5 => {
                     body = body
                         .items_center()
-                        .child(title("领养你的 Mugis"))
-                        .child(div().my(px(16.)).child(cat(118., cx)))
-                        .child(note("小伙伴们还在准备中，领养功能即将开放。", t))
+                        .child(title("领养你的 Gumi"))
+                        .child(self.adoption(t, cx))
                 }
                 _ => {
                     body = body.child(title("一切就绪。"));
@@ -1274,6 +1408,15 @@ impl MugiApp {
                             ),
                         ),
                         (4, self.setup.default.clone()),
+                        (
+                            5,
+                            if self.workspace.preferences.gumi {
+                                "已领养"
+                            } else {
+                                "以后再说"
+                            }
+                            .into(),
+                        ),
                     ] {
                         body = body.child(line(self.setup.step_name(i)).child(button(
                             format!("{value}   ›"),

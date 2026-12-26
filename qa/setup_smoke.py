@@ -46,8 +46,12 @@ try:
     click(90,404,.5)
     capture('preview')
     click(90,404);capture('done')
-    for name in ['prefs','default','mugis','ready']:
+    for name in ['prefs','default','gumi','ready']:
         click(width-56,height-36);capture(name)
+        if name == 'gumi':
+            click(width/2-84, height/2+76)  # orange coat
+            click(width/2-45, height/2+154)
+            capture('gumi-adopted')
     click(width-65,height-36,0)
     start=time.monotonic()
     for i,sec in enumerate([.12,.28,.37,.49,.57,.83]):
@@ -55,11 +59,12 @@ try:
         measure();capture(str(i))
     time.sleep(.5);print(index());assert not index()['preferences']['onboarding']
     assert len(index()['spaces'])==1
+    assert index()['preferences']['gumi'] and index()['preferences']['gumi_coat']==1
     with sqlite3.connect(base/'Mugi/spaces'/index()['current']/'state.sqlite3') as db:
         data=json.loads(db.execute('SELECT body FROM session').fetchone()[0])[1]
         assert len(data['visits'])==1 and len(data['bookmarks'])==1
     click(20,24);capture('menu');click(75,205);capture('settings')
-    click(width/2-145,height/2-135);capture('settings-import')
+    click(width/2-145,height/2-158);capture('settings-import')
 finally:stop()
 
 with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
@@ -73,12 +78,14 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
             wait(lambda: any(request == path for request, _ in seen))
             assert app.poll() is None
         print('Restart and two external links passed')
+        assert index()['preferences']['gumi'] and index()['preferences']['gumi_coat']==1
+        capture('gumi-sidebar')
         before = index()
         size = width, height
         time.sleep(.6)
         for full in [False, True]:
             click(20,24); click(75,205); capture('replay-settings')
-            click(width/2+160,height/2+185); capture('replay')
+            click(width/2+160,height/2+209); capture('replay')
             if full:
                 click(width/2-240,height/2+46); capture('replay-space')
                 for _ in range(5): click(width-60,height-36)

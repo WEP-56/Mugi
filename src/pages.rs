@@ -171,6 +171,10 @@ impl MugiApp {
             .flex()
             .when(split.is_some() && m.narrow, |d| d.flex_col());
 
+        // The New command has its own native canvas. Do not re-show a child HWND behind it.
+        if self.gumi_new() {
+            return container;
+        }
         if let Some((first_id, second_id)) = split {
             let pane1_w = if m.narrow {
                 area_w
@@ -380,6 +384,18 @@ impl MugiApp {
             .items_center()
             .justify_center()
             .gap(px(24.0))
+            .relative()
+            .when(
+                self.workspace.preferences.gumi && !self.gumi_preview(),
+                |d| {
+                    d.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .child(self.gumi_scene(crate::gumi_view::Home::Page)),
+                    )
+                },
+            )
             .child(mugi_mark(48.0, ink))
             .child(
                 div()

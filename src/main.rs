@@ -10,6 +10,7 @@ mod components;
 mod corners;
 mod drag;
 mod favicons;
+mod gumi_view;
 mod migration;
 mod motion;
 mod ole;
@@ -252,6 +253,7 @@ fn space_scroll_and_undo_round_trip() {
 
 pub struct MugiApp {
     password_clipboard: Option<u32>,
+    gumi: gumi_view::Resident,
     setup: setup::Setup,
     activity: activity::Activity,
     inactive_views: HashMap<String, SpaceView>,
@@ -398,6 +400,7 @@ impl MugiApp {
         }
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
+                this.gumi.borrow_mut().release();
                 this.lock_passwords(cx);
             }
             if w.is_window_active() {
@@ -770,6 +773,7 @@ impl MugiApp {
         .detach();
 
         Self {
+            gumi: Default::default(),
             setup: setup::Setup::default(),
             password_clipboard: None,
             focus_handle,
@@ -1709,6 +1713,9 @@ impl Render for MugiApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_viewport = window.viewport_size();
         self.check_password_scope();
+        if !self.workspace.preferences.gumi && !self.gumi_preview() {
+            self.gumi.borrow_mut().clear(window);
+        }
         let curtain = self.curtain(window, cx);
         if self.in_setup() {
             self.drag.layout.borrow_mut().blocked = true;

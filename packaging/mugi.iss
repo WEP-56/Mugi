@@ -24,6 +24,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "..\target\MicrosoftEdgeWebview2Setup.exe"; Flags: dontcopy
 Source: "..\target\release\mugi.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\gumi\LICENSE-PawCursor"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\LICENSE-OpenArc.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\LICENSE-ternlet.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\browsers\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion

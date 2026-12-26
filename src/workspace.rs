@@ -202,6 +202,10 @@ pub struct Workspace {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
     #[serde(default)]
+    pub gumi: bool,
+    #[serde(default)]
+    pub gumi_coat: usize,
+    #[serde(default)]
     pub native_colors_only: bool,
     pub onboarding: bool,
     pub reduced: bool,

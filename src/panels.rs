@@ -171,6 +171,36 @@ impl MugiApp {
             if is_menu {
                 layer = layer.child(content);
             } else if is_command {
+                if self.gumi_new() {
+                    layer = layer
+                        .top(px(m.bar))
+                        .bg(theme.surface)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .child(self.gumi_scene(crate::gumi_view::Home::Search)),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(22.))
+                                .bottom(px(18.))
+                                .text_color(theme.muted)
+                                .id("gumi-return")
+                                .text_size(px(13.))
+                                .cursor_pointer()
+                                .child("Esc  ·  返回")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|app, _, w, cx| {
+                                        cx.stop_propagation();
+                                        app.close_panel(cx);
+                                        w.focus(&app.focus_handle, cx);
+                                    }),
+                                ),
+                        );
+                }
                 let top_pad = (m.height * 0.22).min(240.0).max(48.0);
                 layer = layer
                     .flex()
