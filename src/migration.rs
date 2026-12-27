@@ -1,4 +1,5 @@
 //! A read-only preview. Only commit the selected rows to the destination Space.
+use crate::i18n::tr;
 use crate::workspace::{Visit, Workspace};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OpenFlags};
@@ -89,11 +90,14 @@ impl Profile {
         let firefox = self.browser == "Firefox";
         if bookmarks && !firefox {
             let file = fs::File::open(self.dir.join("Bookmarks"))?;
-            ensure!(file.metadata()?.len() < 64 * 1024 * 1024, "书签文件过大");
+            ensure!(
+                file.metadata()?.len() < 64 * 1024 * 1024,
+                tr("书签文件过大")
+            );
             let v: Value = serde_json::from_reader(file)?;
             let roots = v["roots"]
                 .as_object()
-                .ok_or_else(|| anyhow::anyhow!("书签格式不支持"))?;
+                .ok_or_else(|| anyhow::anyhow!(tr("书签格式不支持")))?;
             for key in ["bookmark_bar", "other", "synced"] {
                 if let Some(node) = roots.get(key) {
                     out.chromium(node, &mut vec![])
@@ -225,13 +229,13 @@ impl Preview {
         self.history.truncate(free);
     }
     pub fn summary(&self) -> String {
-        format!(
+        trf!(
             "书签 {}   ·   历史 {}   ·   跳过重复 {}{}",
             self.links.len(),
             self.history.len(),
             self.duplicates,
             if self.overflow > 0 {
-                format!("   ·   超出容量 {}", self.overflow)
+                trf!("   ·   超出容量 {}", self.overflow)
             } else {
                 String::new()
             }

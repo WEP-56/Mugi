@@ -877,7 +877,12 @@ impl Element for TextElement {
         let caret_color = input.style.caret_color;
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), placeholder_color)
+            (
+                crate::i18n::lookup(crate::i18n::current(), &input.placeholder)
+                    .map(SharedString::from)
+                    .unwrap_or_else(|| input.placeholder.clone()),
+                placeholder_color,
+            )
         } else {
             (content, text_color_cfg)
         };

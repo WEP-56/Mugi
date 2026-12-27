@@ -252,7 +252,7 @@ pub fn title_for(raw_url: &str) -> String {
             if let Ok(parsed) = Url::parse(raw_url) {
                 if let Some((_, query)) = parsed.query_pairs().find(|(k, _)| k == "q") {
                     if !query.is_empty() {
-                        return format!("{query} - 搜索");
+                        return trf!("{query} - 搜索", query = query);
                     }
                 }
             }

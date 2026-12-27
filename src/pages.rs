@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui::{
     AnyElement, ClickEvent, Context, CursorStyle, FontWeight, Hsla, MouseButton, MouseDownEvent,
     ObjectFit, SharedString, Window, div, img, linear_color_stop, linear_gradient, prelude::*, px,
@@ -473,7 +474,7 @@ impl MugiApp {
                 )
                 .child(
                     div().text_size(px(23.)).font_weight(FontWeight::SEMIBOLD)
-                        .child("无痕浏览"),
+                        .child(tr("无痕浏览")),
                 )
             })
             .child(
@@ -491,7 +492,7 @@ impl MugiApp {
                     .gap(px(10.0))
                     .hover(move |s| s.bg(ink).text_color(surface))
                     .child(ui_icon("icons/ui/search.svg", 18.0, muted))
-                    .child("搜索或输入网址")
+                    .child(tr("搜索或输入网址"))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.open_command(CommandMode::New, None, window, cx);
                     })),
@@ -500,7 +501,7 @@ impl MugiApp {
                 d.child(
                     div().max_w(relative(0.85)).text_center().text_size(px(13.))
                         .text_color(muted).line_height(px(23.))
-                        .child("关闭所有无痕窗口后，登录状态和网站数据会清除。\n浏览记录不会保存，下载的文件会保留。"),
+                        .child(tr("关闭所有无痕窗口后，登录状态和网站数据会清除。\n浏览记录不会保存，下载的文件会保留。")),
                 )
             })
             .into_any_element()
@@ -534,7 +535,7 @@ impl MugiApp {
                 div()
                     .text_color(muted)
                     .text_size(px(14.0))
-                    .child("此网页不在本地预览中。"),
+                    .child(tr("此网页不在本地预览中。")),
             )
             .child(
                 div()
@@ -552,7 +553,7 @@ impl MugiApp {
                     .items_center()
                     .gap(px(7.0))
                     .hover(move |s| s.bg(muted))
-                    .child("在外部浏览器中打开")
+                    .child(tr("在外部浏览器中打开"))
                     .child(ui_icon("icons/ui/arrow-up-right.svg", 17.0, surface))
                     .on_click(cx.listener(move |_this, _: &ClickEvent, _w, cx| {
                         cx.open_url(&open_url);
@@ -1156,7 +1157,7 @@ impl MugiApp {
         let head_py = (pane_h * 0.033).clamp(18.0, 52.0);
         let home_url = site.url();
         let header_title = match site {
-            Site::Wikipedia => "维基百科",
+            Site::Wikipedia => tr("维基百科"),
             Site::Medium => "Medium",
             _ => site.title(),
         };
@@ -1429,14 +1430,14 @@ impl MugiApp {
                     .justify_center()
                     .gap(px(8.0))
                     .text_color(theme.muted)
-                    .child("未找到匹配的图片。")
+                    .child(tr("未找到匹配的图片。"))
                     .child(
                         div()
                             .id("clear-collection-search")
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.ink)
                             .cursor_pointer()
-                            .child("清除搜索")
+                            .child(tr("清除搜索"))
                             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                                 this.collection_query.clear();
                                 this.collection_search_input
@@ -1758,7 +1759,11 @@ impl MugiApp {
                     .text_size(px(h1_sz))
                     .font_weight(FontWeight::SEMIBOLD)
                     .mb(px(24.0))
-                    .child(if is_mail { "收件箱" } else { "Repositories" }),
+                    .child(if is_mail {
+                        tr("收件箱")
+                    } else {
+                        "Repositories"
+                    }),
             );
 
         if is_mail {
@@ -1965,7 +1970,7 @@ impl MugiApp {
                             div()
                                 .text_size(px(h1_sz))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .child("工作笔记"),
+                                .child(tr("工作笔记")),
                         )
                         .child(
                             div()
@@ -2184,9 +2189,9 @@ impl MugiApp {
                     .text_size(px(14.0))
                     .text_color(muted)
                     .child(if matches.is_empty() && photos.is_empty() {
-                        "本地预览中没有匹配项"
+                        tr("本地预览中没有匹配项")
                     } else {
-                        "本地预览"
+                        tr("本地预览")
                     }),
             );
 
@@ -2292,7 +2297,11 @@ impl MugiApp {
                     .gap(px(7.0))
                     .w(px(260.0))
                     .hover(move |s| s.bg(muted))
-                    .child(div().truncate().child(format!("使用 Google 搜索“{query}”")))
+                    .child(
+                        div()
+                            .truncate()
+                            .child(trf!("使用 Google 搜索“{query}”", query = query)),
+                    )
                     .child(ui_icon("icons/ui/arrow-up-right.svg", 17.0, surface))
                     .on_click(cx.listener(move |_this, _: &ClickEvent, _w, cx| {
                         cx.open_url(&ext_url);

@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     CommandMode, MugiApp, hwnd,
     webview::{Event, WebViewHost},
@@ -143,7 +144,7 @@ impl MugiApp {
         };
         if let Some(page) = self.live.get(id).filter(|p| !p.failed) {
             if page.host.set_muted(!tab.muted).is_err() {
-                self.show_notice("暂时无法更改此标签页的声音", None, cx);
+                self.show_notice(tr("暂时无法更改此标签页的声音"), None, cx);
                 return;
             }
         }
@@ -256,9 +257,13 @@ impl MugiApp {
                 app.closing = None;
                 if app.workspace.current == space {
                     if closed < count {
-                        app.show_notice("已保留未关闭的标签页", None, cx);
+                        app.show_notice(tr("已保留未关闭的标签页"), None, cx);
                     } else if batch {
-                        app.show_notice(format!("已归档 {count} 个标签页"), snapshot, cx);
+                        app.show_notice(
+                            trf!("已归档 {count} 个标签页", count = count),
+                            snapshot,
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -699,7 +704,7 @@ impl MugiApp {
                                     eprintln!("[mugi-web] new window: {e}");
                                     this.workspace.discard_attachment_tab(&child);
                                     this.workspace.activate(&id, false);
-                                    this.show_notice("无法打开新页面", None, cx);
+                                    this.show_notice(tr("无法打开新页面"), None, cx);
                                 }
                                 this.panel = None;
                                 this.peek = false;
@@ -799,7 +804,7 @@ impl MugiApp {
                 .rounded_md()
                 .bg(theme.ink)
                 .text_color(theme.surface)
-                .child("重新加载")
+                .child(tr("重新加载"))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.startup_errors.remove(&id);
                     this.live.remove(&id);
@@ -810,7 +815,7 @@ impl MugiApp {
                 .cursor_pointer()
                 .text_sm()
                 .underline()
-                .child("前往微软官网下载 WebView2 运行时")
+                .child(tr("前往微软官网下载 WebView2 运行时"))
                 .on_click(cx.listener(|_, _, _, cx| {
                     cx.open_url(
                         "https://developer.microsoft.com/microsoft-edge/webview2/#download-section",
@@ -818,9 +823,9 @@ impl MugiApp {
                 }));
 
             let hint = if crashed {
-                "重新加载会打开当前网址，未保存的页面内容可能丢失。"
+                tr("重新加载会打开当前网址，未保存的页面内容可能丢失。")
             } else {
-                "请先重试。若仍无法启动，请安装或修复 WebView2 后重启 Mugi。"
+                tr("请先重试。若仍无法启动，请安装或修复 WebView2 后重启 Mugi。")
             };
             return div()
                 .size_full()
@@ -831,9 +836,9 @@ impl MugiApp {
                 .justify_center()
                 .text_color(theme.ink)
                 .child(if crashed {
-                    "网页进程已退出"
+                    tr("网页进程已退出")
                 } else {
-                    "网页引擎暂时不可用"
+                    tr("网页引擎暂时不可用")
                 })
                 .child(div().text_color(theme.muted).text_sm().child(hint))
                 .child(retry)

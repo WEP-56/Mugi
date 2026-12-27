@@ -1,5 +1,6 @@
 //! Native reauthentication, adapted from OpenArc credentials_windows.rs (MIT,
 //! docs/LICENSE-OpenArc.txt). The fallback must match the running user's SID.
+use crate::i18n::tr;
 use windows::{
     Security::Credentials::UI::{
         UserConsentVerificationResult as Verdict, UserConsentVerifier as Hello,
@@ -36,7 +37,7 @@ fn hello(hwnd: HWND) -> windows::core::Result<bool> {
             let request: windows_future::IAsyncOperation<Verdict> = unsafe {
                 api.RequestVerificationForWindowAsync(
                     hwnd,
-                    &HSTRING::from("验证身份以管理 Mugi 中保存的密码"),
+                    &HSTRING::from(tr("验证身份以管理 Mugi 中保存的密码")),
                 )?
             };
             Ok(request.join()? == Verdict::Verified)
@@ -81,11 +82,12 @@ fn same_user(a: &Token, b: &Token) -> windows::core::Result<()> {
     }
 }
 fn account_verification(hwnd: HWND) -> windows::core::Result<bool> {
+    let message = HSTRING::from(tr("请验证当前 Windows 帐户，以管理 Mugi 中保存的密码。"));
     let ui = CREDUI_INFOW {
         cbSize: size_of::<CREDUI_INFOW>() as u32,
         hwndParent: hwnd,
         pszCaptionText: w!("Mugi"),
-        pszMessageText: w!("请验证当前 Windows 帐户，以管理 Mugi 中保存的密码。"),
+        pszMessageText: PCWSTR(message.as_ptr()),
         ..Default::default()
     };
     let mut package = 0;

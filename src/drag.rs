@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::split::Edge;
 use crate::{CommandMode, MugiApp, workspace::Placement};
 use gpui::{
@@ -430,15 +431,15 @@ impl MugiApp {
                     });
                     (
                         if swap {
-                            "交换位置"
+                            tr("交换位置")
                         } else if *edge == Edge::Center {
                             if w.layout().group(id).is_some() {
-                                "替换此页"
+                                tr("替换此页")
                             } else {
-                                "切换页面"
+                                tr("切换页面")
                             }
                         } else {
-                            "分屏打开"
+                            tr("分屏打开")
                         },
                         true,
                     )
@@ -447,11 +448,11 @@ impl MugiApp {
                     if self.drag.item.as_ref().is_some_and(|i| {
                         w.layout().group(&i.id).is_some_and(|g| g.tree.contains(id))
                     }) {
-                        "交换"
+                        tr("交换")
                     } else if full(id) {
-                        "替换"
+                        tr("替换")
                     } else {
-                        "分屏打开"
+                        tr("分屏打开")
                     },
                     false,
                 ),

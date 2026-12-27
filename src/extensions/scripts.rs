@@ -1,6 +1,7 @@
 //! Optional page-world runner for simple, explicitly approved scripts. Never
 //! grants an extension API or tries to emulate the userScripts permission.
 use super::{CATALOG, Manager, read, save};
+use crate::i18n::tr;
 use crate::webview::WebViewHost;
 use anyhow::{Context, Result, ensure};
 use ring::digest::{SHA256, digest};
@@ -157,13 +158,13 @@ impl Manager {
                     .iter()
                     .flatten()
                     .any(|s| s.fingerprint == fingerprint),
-            "脚本已改变，请重试"
+            tr("脚本已改变，请重试")
         );
         let mut state = read()?;
         let item = state
             .iter_mut()
             .find(|s| s.key == CATALOG[2].id && s.enabled)
-            .context("油猴未启用")?;
+            .context(tr("油猴未启用"))?;
         item.approved_scripts.retain(|key| key != fingerprint);
         if allow {
             item.approved_scripts.push(fingerprint.to_owned());

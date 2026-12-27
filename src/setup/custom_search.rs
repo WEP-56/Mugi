@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::search::Custom;
 
 pub(super) struct Editor {
@@ -101,7 +102,9 @@ impl MugiApp {
                     cx.stop_propagation();
                 }
             });
-            for (label, field) in ["名称", "指令 @", "网址模板"].into_iter().zip(&form.fields)
+            for (label, field) in [tr("名称"), tr("指令 @"), tr("网址模板")]
+                .into_iter()
+                .zip(&form.fields)
             {
                 body = body.child(
                     row()
@@ -109,7 +112,10 @@ impl MugiApp {
                         .child(field.clone()),
                 );
             }
-            body = body.child(note("用 %s 表示搜索词，可放在网址路径或查询参数中。", t));
+            body = body.child(note(
+                tr("用 %s 表示搜索词，可放在网址路径或查询参数中。"),
+                t,
+            ));
             if !form.error.is_empty() {
                 body = body.child(note(form.error, t).text_color(t.danger));
             }
@@ -117,9 +123,9 @@ impl MugiApp {
             if let Some(site) = form.old.clone() {
                 actions = actions.child(button(
                     if form.confirm {
-                        "确认删除"
+                        tr("确认删除")
                     } else {
-                        "删除"
+                        tr("删除")
                     },
                     false,
                     t,
@@ -144,15 +150,15 @@ impl MugiApp {
             }
             return body.child(
                 actions
-                    .child(button("取消", false, t, cx, |a, w, cx| {
+                    .child(button(tr("取消"), false, t, cx, |a, w, cx| {
                         a.setup.search_editor = None;
                         w.focus(&a.focus_handle, cx);
                     }))
-                    .child(button("保存", true, t, cx, Self::save_search)),
+                    .child(button(tr("保存"), true, t, cx, Self::save_search)),
             );
         }
-        body = body.child(line("自定义搜索").child(button(
-            "添加网站",
+        body = body.child(line(tr("自定义搜索")).child(button(
+            tr("添加网站"),
             false,
             t,
             cx,
@@ -176,13 +182,17 @@ impl MugiApp {
                     .child(div().flex_1().min_w_0().truncate().child(site.name.clone()))
                     .child(note(format!("@{}", site.key), t))
                     .child(button(
-                        if selected { "默认" } else { "设为默认" },
+                        if selected {
+                            tr("默认")
+                        } else {
+                            tr("设为默认")
+                        },
                         selected,
                         t,
                         cx,
                         move |a, _, _| a.workspace.preferences.custom_default = key.clone(),
                     ))
-                    .child(button("编辑", false, t, cx, move |a, w, cx| {
+                    .child(button(tr("编辑"), false, t, cx, move |a, w, cx| {
                         a.edit_search(Some(saved.clone()), w, cx)
                     })),
             );

@@ -1,5 +1,6 @@
 //! Space-owned download history and live WebView2 controls.
 //! Based on Ternlet 3ca7e96 webview-host and browser/fullscreen.rs (MIT).
+use crate::i18n::tr;
 use crate::{CommandMode, MugiApp, Panel, workspace::now_ms};
 use gpui::{Context, Window};
 use serde::{Deserialize, Serialize};
@@ -224,7 +225,7 @@ impl MugiApp {
             match pending.accept(path) {
                 Ok((op, path)) => app.track_download(space, op, path, owner, cx),
                 Err(_) if app.workspace.current == space => {
-                    app.show_notice("无法保存，请选择浏览器数据目录以外的位置", None, cx)
+                    app.show_notice(tr("无法保存，请选择浏览器数据目录以外的位置"), None, cx)
                 }
                 Err(_) => (),
             }
@@ -250,7 +251,7 @@ impl MugiApp {
                 match result {
                     Ok(Ok(Some(path))) => begin(app, pending, Some(&path), cx),
                     Ok(Ok(None)) => (),
-                    _ => app.show_notice("无法打开保存窗口，下载已取消", None, cx),
+                    _ => app.show_notice(tr("无法打开保存窗口，下载已取消"), None, cx),
                 }
                 cx.notify();
             });
@@ -358,7 +359,7 @@ impl MugiApp {
                             this.activity.transfers.remove(&id);
                         }
                         if completed && this.workspace.current == space && this.notice.is_none() {
-                            this.show_notice("下载完成", None, cx);
+                            this.show_notice(tr("下载完成"), None, cx);
                         }
                         this.activity.transfers.contains_key(&id)
                     })
@@ -393,14 +394,14 @@ impl MugiApp {
                 if path.is_file() {
                     cx.reveal_path(path);
                 } else {
-                    self.show_notice("文件已移动或删除", None, cx);
+                    self.show_notice(tr("文件已移动或删除"), None, cx);
                 }
             }
             "retry" if !item.active() => {
                 if let Some(url) = crate::drag::link(&item.url) {
                     self.go(&url, CommandMode::New, None, None, cx);
                 } else {
-                    self.show_notice("请回到原网页重新下载", None, cx);
+                    self.show_notice(tr("请回到原网页重新下载"), None, cx);
                 }
             }
             "cancel" | "pause" | "resume" => {
@@ -429,7 +430,7 @@ impl MugiApp {
                     }
                 };
                 if result.is_err() {
-                    self.show_notice("下载状态已改变，请重试", None, cx);
+                    self.show_notice(tr("下载状态已改变，请重试"), None, cx);
                 }
             }
             _ => {}

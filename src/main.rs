@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[macro_use]
+mod i18n;
 mod activity;
 mod activity_ui;
 mod address_input;
@@ -43,6 +45,7 @@ mod windows_ui;
 mod wordmarks;
 mod workspace;
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -435,6 +438,9 @@ impl MugiApp {
         let window_id = Window::window_handle(window).window_id();
         let (store, workspace, extensions) =
             Self::init_session(window_id, private.is_some(), first, cx);
+        if first {
+            i18n::select(&workspace.preferences.ui_language);
+        }
         cx.observe_window_activation(window, |this, w, cx| {
             if !w.is_window_active() {
                 this.gumi.borrow_mut().release();
@@ -1165,7 +1171,7 @@ impl MugiApp {
     ) {
         let raw_url = self.bm_url_input.read(cx).value().to_string();
         let Some(resolved) = parse_address(&raw_url) else {
-            self.bm_error = Some("请输入有效网址".to_string());
+            self.bm_error = Some(tr("请输入有效网址").to_string());
             cx.notify();
             return;
         };
@@ -1181,7 +1187,7 @@ impl MugiApp {
                 .update_bookmark_item(id, final_title, resolved, &parent_id);
         } else {
             if parent_id == "bm-favorites" && self.workspace.favorites.len() >= 8 {
-                self.show_notice("高频收藏最多保留 8 个", None, cx);
+                self.show_notice(tr("高频收藏最多保留 8 个"), None, cx);
                 return;
             }
             self.workspace
@@ -1221,7 +1227,7 @@ impl MugiApp {
     pub(crate) fn move_bookmark(&mut self, id: &str, parent_id: &str, cx: &mut Context<Self>) {
         let already_fav = self.workspace.favorites.iter().any(|f| f.id == id);
         if parent_id == "bm-favorites" && !already_fav && self.workspace.favorites.len() >= 8 {
-            self.show_notice("高频收藏最多保留 8 个", None, cx);
+            self.show_notice(tr("高频收藏最多保留 8 个"), None, cx);
             return;
         }
         self.workspace.move_bookmark(id, parent_id, None);
@@ -1236,25 +1242,25 @@ impl MugiApp {
     ) {
         let id = self
             .workspace
-            .create_bookmark_folder("新建文件夹".to_string(), parent_id);
+            .create_bookmark_folder(tr("新建文件夹").to_string(), parent_id);
         self.close_panel(cx);
         let m = self.metrics();
         if m.narrow || !self.sidebar_open {
             self.peek = true;
         }
-        self.begin_rename(&id, "新建文件夹", window, cx);
+        self.begin_rename(&id, tr("新建文件夹"), window, cx);
     }
 
     pub(crate) fn new_pinned_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self
             .workspace
-            .create_folder("新建文件夹".to_string(), Vec::new());
+            .create_folder(tr("新建文件夹").to_string(), Vec::new());
         self.close_panel(cx);
         let m = self.metrics();
         if m.narrow || !self.sidebar_open {
             self.peek = true;
         }
-        self.begin_rename(&id, "新建文件夹", window, cx);
+        self.begin_rename(&id, tr("新建文件夹"), window, cx);
     }
 
     pub(crate) fn begin_rename(
@@ -2102,7 +2108,7 @@ impl Render for MugiApp {
                         .absolute()
                         .bottom_0()
                         .left_0()
-                        .child("无法保存空间，请检查磁盘空间和目录权限"),
+                        .child(tr("无法保存空间，请检查磁盘空间和目录权限")),
                 )
             })
             .children(curtain)

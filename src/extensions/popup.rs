@@ -1,4 +1,5 @@
 use super::{CATALOG, Product};
+use crate::i18n::tr;
 use crate::{
     MugiApp, Panel, Theme,
     webview::{Event, WebViewHost},
@@ -104,16 +105,16 @@ impl MugiApp {
         let result = (|| -> anyhow::Result<(WebViewHost, String)> {
             let host = self
                 .active_host()
-                .ok_or_else(|| anyhow::anyhow!("请先打开网页"))?;
+                .ok_or_else(|| anyhow::anyhow!(tr("请先打开网页")))?;
             let (url, _) = host.address_title()?;
             anyhow::ensure!(
                 url.starts_with("http://") || url.starts_with("https://"),
-                "请先打开网页"
+                tr("请先打开网页")
             );
             let mut bytes = [0; 16];
             SystemRandom::new()
                 .fill(&mut bytes)
-                .map_err(|_| anyhow::anyhow!("无法生成标签标识"))?;
+                .map_err(|_| anyhow::anyhow!(tr("无法生成标签标识")))?;
             let token = bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
             host.execute_script(&format!(
                 "window.dispatchEvent(new CustomEvent('mugi-target-{}',{{detail:'{token}'}}))",
@@ -122,7 +123,7 @@ impl MugiApp {
             let action = format!("{}mugi-action.html#{token}/{command}", p.origin());
             let env = host
                 .environment()
-                .ok_or_else(|| anyhow::anyhow!("网页引擎未就绪"))?;
+                .ok_or_else(|| anyhow::anyhow!(tr("网页引擎未就绪")))?;
             let helper = WebViewHost::new_with_environment(host.parent_hwnd(), env, &action)?;
             if !command.is_empty() {
                 helper.set_visible(false)?;
@@ -191,7 +192,7 @@ impl MugiApp {
                 if !done {
                     let _ = weak.update(cx, |app, cx| {
                         if current(app) {
-                            app.show_notice("扩展命令未完成，请刷新网页后重试", None, cx);
+                            app.show_notice(tr("扩展命令未完成，请刷新网页后重试"), None, cx);
                         }
                     });
                 }
@@ -258,7 +259,7 @@ impl MugiApp {
                             }
                             Event::Failed | Event::ProcessLost(_) => {
                                 app.close_panel(cx);
-                                app.show_notice("扩展弹窗启动失败", None, cx);
+                                app.show_notice(tr("扩展弹窗启动失败"), None, cx);
                             }
                             _ => {}
                         }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::{
     vault::{Account, Vault},
     vault_windows,
@@ -57,7 +58,7 @@ impl PasswordPage {
             Ok(rows) => self.accounts = rows,
             Err(_) => {
                 self.accounts.clear();
-                self.error = "无法读取密码列表，请重新打开设置。";
+                self.error = tr("无法读取密码列表，请重新打开设置。");
             }
         }
     }
@@ -70,18 +71,18 @@ impl PasswordPage {
         }
         let [site, user, secret] = &form.fields;
         let Some(account) = Account::new(site.read(cx).value(), user.read(cx).value()) else {
-            self.error = "请输入有效的网站地址和账号。";
+            self.error = tr("请输入有效的网站地址和账号。");
             return Ok(());
         };
         if form.old.as_ref() != Some(&account) && self.accounts.contains(&account) {
-            self.error = "该账号已保存，请从列表中编辑。";
+            self.error = tr("该账号已保存，请从列表中编辑。");
             return Ok(());
         }
         let mut password = secret.read(cx).password_value().unwrap_or_default();
         let original;
         if password.is_empty() {
             let Some(old) = &form.old else {
-                self.error = "请输入密码。";
+                self.error = tr("请输入密码。");
                 return Ok(());
             };
             original = self.vault.read(old)?;
@@ -236,7 +237,7 @@ impl MugiApp {
         self.check_password_scope();
         if let Some(p) = &mut self.setup.passwords {
             if p.save(cx).is_err() {
-                p.error = "保存失败。请检查账号是否重复或当前用户能否访问密码库。";
+                p.error = tr("保存失败。请检查账号是否重复或当前用户能否访问密码库。");
             }
             if p.editor.is_none() {
                 p.search.update(cx, |i, cx| i.clear(w, cx));
@@ -261,7 +262,7 @@ impl MugiApp {
                 p.reload();
                 w.focus(&self.focus_handle, cx);
             } else {
-                p.error = "删除失败，请重试。";
+                p.error = tr("删除失败，请重试。");
             }
         }
     }
@@ -285,7 +286,7 @@ impl MugiApp {
             return;
         }
         let Ok(handle) = hwnd(w) else {
-            p.error = "无法打开 Windows 身份验证。";
+            p.error = tr("无法打开 Windows 身份验证。");
             return;
         };
         let owner = handle.0 as usize;
@@ -309,7 +310,7 @@ impl MugiApp {
                 };
                 match p.access.finish(&ticket, verified && w.is_window_active()) {
                     Some(true) => a.use_account(account, edit, w, cx),
-                    Some(false) => p.error = "未通过 Windows 身份验证，密码仍已锁定。",
+                    Some(false) => p.error = tr("未通过 Windows 身份验证，密码仍已锁定。"),
                     None => return,
                 }
                 cx.notify();
@@ -368,7 +369,7 @@ impl MugiApp {
                 })
                 .detach();
             }
-            Err(_) => p.error = "无法解密或剪贴板正忙，请重试。",
+            Err(_) => p.error = tr("无法解密或剪贴板正忙，请重试。"),
         }
     }
     pub(crate) fn clear_password_clipboard(&mut self) {
@@ -432,28 +433,28 @@ impl MugiApp {
                 .gap(px(5.))
                 .child(
                     row()
-                        .child(div().flex_1().child("清除本空间全部网页登录密码？"))
-                        .child(button("确认清除", false, t, cx, Self::clear_web_logins))
-                        .child(button("取消", true, t, cx, |a, _, _| {
+                        .child(div().flex_1().child(tr("清除本空间全部网页登录密码？")))
+                        .child(button(tr("确认清除"), false, t, cx, Self::clear_web_logins))
+                        .child(button(tr("取消"), true, t, cx, |a, _, _| {
                             if let Some(p) = &mut a.setup.passwords {
                                 p.clear_web = ClearWeb::Idle;
                             }
                         })),
                 )
                 .child(
-                    note("此操作无法撤销。手动密码库和网站登录状态会保留。", t)
+                    note(tr("此操作无法撤销。手动密码库和网站登录状态会保留。"), t)
                         .text_color(t.danger),
                 );
         }
         let detail = match state {
-            Some(ClearWeb::Pending) => "正在清除本空间的网页登录密码…",
-            Some(ClearWeb::Done) => "已清除本空间的网页登录密码。",
-            Some(ClearWeb::Failed) => "清除失败，请检查 WebView2 运行时后重试。",
-            Some(ClearWeb::NoPage) => "请先在此空间打开一个网页，再清除网页登录密码。",
+            Some(ClearWeb::Pending) => tr("正在清除本空间的网页登录密码…"),
+            Some(ClearWeb::Done) => tr("已清除本空间的网页登录密码。"),
+            Some(ClearWeb::Failed) => tr("清除失败，请检查 WebView2 运行时后重试。"),
+            Some(ClearWeb::NoPage) => tr("请先在此空间打开一个网页，再清除网页登录密码。"),
             _ if self.workspace.disable_web_passwords => {
-                "已关闭保存提示。WebView2 仍会填充本空间已保存的登录信息。"
+                tr("已关闭保存提示。WebView2 仍会填充本空间已保存的登录信息。")
             }
-            _ => "WebView2 在此空间保存并自动填充，独立于下方的手动密码库。",
+            _ => tr("WebView2 在此空间保存并自动填充，独立于下方的手动密码库。"),
         };
         let failed = self.live.values().any(|p| {
             p.space == self.workspace.current && !p.failed && p.host.web_passwords_failed()
@@ -466,7 +467,7 @@ impl MugiApp {
                     .cursor_pointer()
                     .h(px(33.))
                     .child(ui_icon("icons/ui/globe-2.svg", 18., t.ink))
-                    .child(div().flex_1().child("网页登录时询问保存密码"))
+                    .child(div().flex_1().child(tr("网页登录时询问保存密码")))
                     .child(crate::components::menu_switch(
                         !self.workspace.disable_web_passwords,
                         t,
@@ -493,7 +494,7 @@ impl MugiApp {
                             .text_size(px(13.))
                             .cursor_pointer()
                             .hover(|d| d.text_color(t.danger))
-                            .child("清除…")
+                            .child(tr("清除…"))
                             .on_click(cx.listener(|a, _, _, cx| {
                                 if let Some(p) = &mut a.setup.passwords {
                                     p.clear_web = ClearWeb::Confirm;
@@ -505,8 +506,11 @@ impl MugiApp {
             ))
             .when(failed, |d| {
                 d.child(
-                    note("WebView2 未能应用此设置，请检查运行时版本或设备策略。", t)
-                        .text_color(t.danger),
+                    note(
+                        tr("WebView2 未能应用此设置，请检查运行时版本或设备策略。"),
+                        t,
+                    )
+                    .text_color(t.danger),
                 )
             })
     }
@@ -514,7 +518,10 @@ impl MugiApp {
         let Some(p) = &self.setup.passwords else {
             return column()
                 .child(self.web_password_settings(t, cx))
-                .child(note("无法打开当前空间的密码库。请检查本地目录权限。", t));
+                .child(note(
+                    tr("无法打开当前空间的密码库。请检查本地目录权限。"),
+                    t,
+                ));
         };
         let mut body = column()
             .when(p.editor.is_none(), |d| {
@@ -529,14 +536,14 @@ impl MugiApp {
                             .min_w_0()
                             .truncate()
                             .font_weight(FontWeight::MEDIUM)
-                            .child(format!(
+                            .child(trf!(
                                 "{}  ·  手动保存 {} 个账号",
                                 self.workspace.current_space().name,
                                 p.accounts.len()
                             )),
                     )
                     .when(p.access.verified, |d| {
-                        d.child(button("锁定", false, t, cx, |a, _, cx| {
+                        d.child(button(tr("锁定"), false, t, cx, |a, _, cx| {
                             a.lock_passwords(cx)
                         }))
                     }),
@@ -566,9 +573,9 @@ impl MugiApp {
                 actions = actions
                     .child(button(
                         if form.confirm {
-                            "确认删除"
+                            tr("确认删除")
                         } else {
-                            "删除"
+                            tr("删除")
                         },
                         false,
                         t,
@@ -578,14 +585,17 @@ impl MugiApp {
                     .child(div().flex_1());
             }
             actions = actions
-                .child(button("取消", false, t, cx, |a, w, cx| {
+                .child(button(tr("取消"), false, t, cx, |a, w, cx| {
                     if let Some(p) = &mut a.setup.passwords {
                         p.reload();
                     }
                     w.focus(&a.focus_handle, cx);
                 }))
-                .child(button("保存", true, t, cx, Self::save_account));
-            for (label, input) in ["网站", "账号", "密码"].into_iter().zip(&form.fields) {
+                .child(button(tr("保存"), true, t, cx, Self::save_account));
+            for (label, input) in [tr("网站"), tr("账号"), tr("密码")]
+                .into_iter()
+                .zip(&form.fields)
+            {
                 body = body.child(
                     row()
                         .child(div().w(px(55.)).child(label))
@@ -595,25 +605,25 @@ impl MugiApp {
             return body
                 .child(note(
                     if form.confirm {
-                        "将从当前空间永久删除这条密码。"
+                        tr("将从当前空间永久删除这条密码。")
                     } else {
-                        "密码仅保存在本机，使用当前 Windows 用户的密钥加密。"
+                        tr("密码仅保存在本机，使用当前 Windows 用户的密钥加密。")
                     },
                     t,
                 ))
                 .child(actions);
         }
         let message = if p.access.pending.is_some() {
-            "正在等待 Windows 身份验证…"
+            tr("正在等待 Windows 身份验证…")
         } else if p.access.verified {
-            "离开此页或切换窗口后自动锁定。复制的密码将在 30 秒后清除。"
+            tr("离开此页或切换窗口后自动锁定。复制的密码将在 30 秒后清除。")
         } else {
-            "复制或编辑前需通过 Windows Hello 或 Windows 密码验证。"
+            tr("复制或编辑前需通过 Windows Hello 或 Windows 密码验证。")
         };
         body = body
             .child(note(message, t))
             .child(row().child(p.search.clone()).child(button(
-                "添加密码",
+                tr("添加密码"),
                 true,
                 t,
                 cx,
@@ -679,7 +689,7 @@ impl MugiApp {
                                 cx.notify();
                             })),
                     )
-                    .child(button("编辑", false, t, cx, move |a, w, cx| {
+                    .child(button(tr("编辑"), false, t, cx, move |a, w, cx| {
                         a.request_account(edit.clone(), true, w, cx)
                     })),
             );
@@ -694,9 +704,9 @@ impl MugiApp {
                     .child(ui_icon("icons/ui/key.svg", 26., t.muted))
                     .child(note(
                         if query.is_empty() {
-                            "此空间还没有手动保存的密码"
+                            tr("此空间还没有手动保存的密码")
                         } else {
-                            "没有匹配的网站或账号"
+                            tr("没有匹配的网站或账号")
                         },
                         t,
                     )),

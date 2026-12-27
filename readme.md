@@ -1,6 +1,8 @@
 <img src="docs/mugi.svg" width="100%" alt="Mugi — Browser for Windows" />
 
-**Windows 原生浏览器**　<code>Rust</code> <code>GPUI</code> <code>WebView2</code>　<sub>开发中</sub>　[下载最新版 ↗](https://github.com/WEP-56/Mugi/releases/latest)
+**Windows 原生浏览器**　<code>Rust</code> <code>GPUI</code> <code>WebView2</code>　<sub>开发中</sub>　[下载最新版 ↗](https://github.com/WEP-56/Mugi/releases/latest)　[English](README.en.md)
+
+首次引导可选择简体中文或 English。之后也可以在「设置 → 常规 → mugi界面语言」随时切换，不影响 WebView2 的网页语言。
 
 <table>
   <tr>

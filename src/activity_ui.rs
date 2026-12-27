@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     MugiApp, Panel,
     activity::{Download, Status},
@@ -126,7 +127,7 @@ impl MugiApp {
         let hover = t.hover;
         if let Some(d) = d {
             let label = if d.status == Status::Paused {
-                "已暂停".into()
+                tr("已暂停").into()
             } else if d.total > 0 {
                 format!("{:.0}%", d.fraction() * 100.)
             } else {
@@ -229,7 +230,7 @@ impl MugiApp {
             _ => {
                 if let Some(p) = self.live.get(id) {
                     if p.host.media_command(action).is_err() {
-                        self.show_notice("播放器暂时不可用", None, cx);
+                        self.show_notice(tr("播放器暂时不可用"), None, cx);
                     }
                 }
             }
@@ -261,16 +262,17 @@ impl MugiApp {
                             return speed;
                         }
                         let remaining = (d.total - d.bytes) as u64;
-                        format!(
+                        trf!(
                             "{speed} · 剩余 {}",
-                            clock(remaining.div_ceil(l.speed as u64))
+                            clock(remaining.div_ceil(l.speed as u64)),
+                            speed = speed
                         )
                     })
-                    .unwrap_or_else(|| "下载中".into()),
+                    .unwrap_or_else(|| tr("下载中").into()),
             ),
-            Status::Paused => ("icons/ui/pause.svg", t.muted, "已暂停".into()),
-            Status::Interrupted => ("icons/ui/rotate-ccw.svg", t.danger, "已中断".into()),
-            Status::Cancelled => ("icons/ui/file.svg", t.muted, "已取消".into()),
+            Status::Paused => ("icons/ui/pause.svg", t.muted, tr("已暂停").into()),
+            Status::Interrupted => ("icons/ui/rotate-ccw.svg", t.danger, tr("已中断").into()),
+            Status::Cancelled => ("icons/ui/file.svg", t.muted, tr("已取消").into()),
         };
         let action = |command: &'static str, label: &'static str| {
             let id = d.id.clone();
@@ -295,21 +297,21 @@ impl MugiApp {
         let mut controls = div().flex().items_center().flex_none();
         controls = match d.status {
             Status::Running => controls
-                .child(action("pause", "暂停"))
-                .child(action("cancel", "取消")),
+                .child(action("pause", tr("暂停")))
+                .child(action("cancel", tr("取消"))),
             Status::Paused => controls
-                .child(action("resume", "继续"))
-                .child(action("cancel", "取消")),
+                .child(action("resume", tr("继续")))
+                .child(action("cancel", tr("取消"))),
             Status::Done => controls
-                .child(action("show", "定位"))
-                .child(action("remove", "移除")),
+                .child(action("show", tr("定位")))
+                .child(action("remove", tr("移除"))),
             _ => controls
                 .child(if live.is_some_and(|l| l.resumable) {
-                    action("resume", "继续")
+                    action("resume", tr("继续"))
                 } else {
-                    action("retry", "重试")
+                    action("retry", tr("重试"))
                 })
-                .child(action("remove", "移除")),
+                .child(action("remove", tr("移除"))),
         };
         div()
             .flex_none()
@@ -410,7 +412,7 @@ impl MugiApp {
                             .media_level(seek, (f32::from(ev.position().x) - left) / width)
                             .is_err()
                         {
-                            this.show_notice("播放器暂时不可用", None, cx);
+                            this.show_notice(tr("播放器暂时不可用"), None, cx);
                         }
                     }
                 }
@@ -588,7 +590,11 @@ impl MugiApp {
                         div()
                             .text_size(px(11.))
                             .text_color(t.muted)
-                            .child(if paused { "已暂停" } else { "播放中" }),
+                            .child(if paused {
+                                tr("已暂停")
+                            } else {
+                                tr("播放中")
+                            }),
                     ),
             )
             .when_some(m, |d, m| {
@@ -599,7 +605,7 @@ impl MugiApp {
                         .gap(px(10.))
                         .text_size(px(11.5))
                         .text_color(t.muted)
-                        .child("音量")
+                        .child(tr("音量"))
                         .child(
                             div()
                                 .flex_1()
@@ -666,9 +672,9 @@ impl MugiApp {
                         t.muted,
                     ))
                     .child(if media {
-                        "没有正在播放的内容"
+                        tr("没有正在播放的内容")
                     } else {
-                        "暂无下载记录"
+                        tr("暂无下载记录")
                     }),
             );
         } else if media {
@@ -741,8 +747,8 @@ impl MugiApp {
                     .flex()
                     .gap(px(4.))
                     .items_center()
-                    .child(switch(false, "下载", files.len()))
-                    .child(switch(true, "媒体", tabs.len()))
+                    .child(switch(false, tr("下载"), files.len()))
+                    .child(switch(true, tr("媒体"), tabs.len()))
                     .child(div().flex_1())
                     .child(
                         tool_button(
@@ -780,7 +786,7 @@ impl MugiApp {
                     ))
                     .child(div().flex_1().min_w_0().truncate().child(
                         if self.workspace.is_private() {
-                            "无痕浏览".to_string()
+                            tr("无痕浏览").to_string()
                         } else {
                             self.workspace.current_space().name.clone()
                         },
@@ -794,7 +800,7 @@ impl MugiApp {
                                 .rounded(px(6.))
                                 .hover(move |s| s.bg(hover))
                                 .cursor_pointer()
-                                .child("清除已结束记录")
+                                .child(tr("清除已结束记录"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     for item in
                                         this.workspace.downloads.iter().filter(|d| !d.active())

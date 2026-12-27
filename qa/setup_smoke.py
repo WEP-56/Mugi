@@ -3,7 +3,7 @@ import ctypes as c, os, tempfile, time, subprocess, sqlite3, json, tomllib
 from pathlib import Path
 from PIL import Image
 import http.server, threading
-from windows_smoke import ROOT, user, wait, window, RECT, seen, Site
+from windows_smoke import POINT, ROOT, user, wait, window, RECT, seen, Site
 exe=os.environ.get('MUGI_SMOKE_EXE',ROOT/'target/debug/mugi.exe')
 base=Path(tempfile.mkdtemp(prefix='mugi-setup-'))
 print(base)
@@ -41,7 +41,13 @@ def stop():
 def index():return tomllib.loads((base/'Mugi/spaces.toml').read_text(encoding='utf8'))
 launch()
 try:
-    capture('welcome');click(width/2-240,height/2+46);capture('space')
+    capture('welcome')
+    click(width/2-180,height/2+37)
+    wait(lambda: index()['preferences'].get('ui_language') == 'en-US')
+    capture('welcome-english')
+    click(width/2-250,height/2+37)
+    wait(lambda: index()['preferences'].get('ui_language') == 'zh-CN')
+    click(width/2-240,height/2+92);capture('space')
     click(width-72,height-36);capture('import')
     click(90,404,.5)
     capture('preview')
@@ -85,9 +91,22 @@ with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site) as server:
         time.sleep(.6)
         for full in [False, True]:
             click(20,24); click(75,277); capture('replay-settings')
-            click(width/2+270,height/2+94); capture('replay')
+            # Scroll General to the end before clicking Run setup again.
+            point = POINT(width//2, height//2)
+            user.SendMessageW(hwnd, 512, 0, point.x | (point.y << 16))
+            user.ClientToScreen(hwnd, c.byref(point))
+            for _ in range(10):
+                user.SendMessageW(hwnd, 522, -120 << 16, (point.x & 65535) | (point.y << 16))
+                time.sleep(.04)
+            time.sleep(.25)
+            capture('replay-bottom')
+            click(width/2+270,height/2+262)
+            frame = capture('replay')
+            # The dark welcome screen has a white wordmark above the language picker.
+            logo = frame.crop((width//2-300,height//2-140,width//2-15,height//2-30))
+            assert sum(value > 200 for value in logo.convert('L').getdata()) > 2500
             if full:
-                click(width/2-240,height/2+46); capture('replay-space')
+                click(width/2-240,height/2+92); capture('replay-space')
                 for _ in range(5): click(width-60,height-36)
                 capture('replay-ready')
             click(width-60,height-36,1.0); measure(); capture('replay-return')

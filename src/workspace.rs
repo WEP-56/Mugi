@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -17,15 +18,15 @@ pub fn relative_time(time_ms: u64) -> String {
     let now = now_ms();
     let minutes = now.saturating_sub(time_ms) / 60_000;
     if minutes < 1 {
-        "刚刚".to_string()
+        tr("刚刚").to_string()
     } else if minutes < 60 {
-        format!("{minutes} 分钟前")
+        trf!("{minutes} 分钟前", minutes = minutes)
     } else {
         let hours = minutes / 60;
         if hours < 24 {
-            format!("{hours} 小时前")
+            trf!("{hours} 小时前", hours = hours)
         } else {
-            format!("{} 天前", hours / 24)
+            trf!("{} 天前", hours / 24)
         }
     }
 }
@@ -168,14 +169,14 @@ impl SpaceIcon {
 
     pub fn label(self) -> &'static str {
         match self {
-            SpaceIcon::Home => "个人",
-            SpaceIcon::Briefcase => "工作",
-            SpaceIcon::Planet => "探索",
-            SpaceIcon::Book => "阅读",
-            SpaceIcon::Box => "项目",
-            SpaceIcon::Mountain => "灵感",
-            SpaceIcon::Code => "开发",
-            SpaceIcon::Palette => "设计",
+            SpaceIcon::Home => tr("个人"),
+            SpaceIcon::Briefcase => tr("工作"),
+            SpaceIcon::Planet => tr("探索"),
+            SpaceIcon::Book => tr("阅读"),
+            SpaceIcon::Box => tr("项目"),
+            SpaceIcon::Mountain => tr("灵感"),
+            SpaceIcon::Code => tr("开发"),
+            SpaceIcon::Palette => tr("设计"),
         }
     }
 }
@@ -262,6 +263,8 @@ fn read_web_color_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<WebColo
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Preferences {
     #[serde(default)]
+    pub ui_language: String,
+    #[serde(default)]
     pub gumi: bool,
     #[serde(default)]
     pub gumi_coat: usize,
@@ -304,11 +307,11 @@ pub enum Engine {
 }
 impl Engine {
     pub fn label(self) -> &'static str {
-        crate::search::PROVIDERS
+        tr(crate::search::PROVIDERS
             .iter()
             .find(|item| item.target == crate::search::Target::Search(self))
             .unwrap()
-            .name
+            .name)
     }
 
     pub fn search(self, s: &str) -> String {
@@ -475,7 +478,7 @@ impl Workspace {
 
     pub fn initial() -> Self {
         let mut w = Self::empty();
-        w.create_space("个人".into(), SpaceIcon::Home);
+        w.create_space(tr("个人").into(), SpaceIcon::Home);
         w
     }
 
@@ -1342,7 +1345,7 @@ impl Workspace {
             id.to_owned()
         } else {
             let title = self.active_tab()?.title();
-            self.create_bookmark_folder(format!("{} · {} 页", title, ids.len()), "bm-root")
+            self.create_bookmark_folder(trf!("{} · {} 页", title, ids.len()), "bm-root")
         };
         let f = find_bookmark_folder_mut(&mut self.bookmarks, &folder)?;
         let remap = |v: &mut String| {
@@ -1586,9 +1589,9 @@ impl Workspace {
             .favorites
             .iter()
             .cloned()
-            .map(|item| (item, "高频收藏".to_string()))
+            .map(|item| (item, tr("高频收藏").to_string()))
             .collect();
-        collect_all_bookmarks(&self.bookmarks, "收藏夹", &mut out);
+        collect_all_bookmarks(&self.bookmarks, tr("收藏夹"), &mut out);
         out
     }
 

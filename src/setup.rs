@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::{
     components::{mugi_mark, ui_icon},
     migration::{Preview, Profile},
@@ -41,9 +42,9 @@ pub struct Setup {
 impl Setup {
     fn step_name(&self, n: usize) -> &'static str {
         if self.replay && n == 1 {
-            "当前空间"
+            tr("当前空间")
         } else {
-            STEPS[n]
+            tr(STEPS[n])
         }
     }
     pub fn celebrate(&mut self) {
@@ -244,7 +245,7 @@ impl MugiApp {
     }
     pub fn settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.is_private() {
-            self.show_notice("请在普通窗口中打开设置", None, cx);
+            self.show_notice(tr("请在普通窗口中打开设置"), None, cx);
             return;
         }
         if let Some(h) = self.active_host() {
@@ -292,7 +293,8 @@ impl MugiApp {
                         s.preview = Some(preview)
                     }
                     Err(_) => {
-                        s.message = "读取失败，请关闭源浏览器，或仅选择有数据的项目重试。".into()
+                        s.message =
+                            tr("读取失败，请关闭源浏览器，或仅选择有数据的项目重试。").into()
                     }
                 }
                 cx.notify()
@@ -334,7 +336,7 @@ impl MugiApp {
         let s = &self.setup;
         let profile = s.profiles.get(s.source);
         let compact = !self.in_setup() || self.metrics().width < 720.;
-        let mut header = line("来源浏览器");
+        let mut header = line(tr("来源浏览器"));
         if let Some(p) = profile {
             let choices: Vec<_> = s
                 .profiles
@@ -407,31 +409,31 @@ impl MugiApp {
                     div()
                         .text_size(px(10.))
                         .text_color(t.muted)
-                        .child("未检测到"),
+                        .child(tr("未检测到")),
                 )
             }
             browsers = browsers.child(card);
         }
         let mut items = row().w_full();
         let mut selected = 0;
-        for (i, label) in ["书签与文件夹", "历史记录"].into_iter().enumerate() {
+        for (i, label) in [tr("书签与文件夹"), tr("历史记录")].into_iter().enumerate() {
             let count = s.counts.and_then(|c| c[i]);
             let enabled = count.unwrap_or(0) > 0;
             let checked = enabled && if i == 0 { s.bookmarks } else { s.history };
             selected += usize::from(checked);
             let text = match count {
-                Some(v) => format!(
+                Some(v) => trf!(
                     "{} 条{}",
                     grouped(v),
                     if i == 1 && v > 500 {
-                        " · 最近 500 条"
+                        tr(" · 最近 500 条")
                     } else {
                         ""
                     }
                 ),
-                None if profile.is_none() => "无可用配置".into(),
-                None if s.counts.is_none() => "统计中…".into(),
-                _ => "读取失败".into(),
+                None if profile.is_none() => tr("无可用配置").into(),
+                None if s.counts.is_none() => tr("统计中…").into(),
+                _ => tr("读取失败").into(),
             };
             let mut card = row()
                 .id(label)
@@ -478,19 +480,19 @@ impl MugiApp {
         }
         let mut actions = row().h(px(36.));
         if s.preview.is_some() {
-            actions = actions.child(button("确认导入", true, t, cx, |a, _, cx| {
+            actions = actions.child(button(tr("确认导入"), true, t, cx, |a, _, cx| {
                 let s = &mut a.setup;
                 if let Some(p) = s.preview.take() {
                     let name = s.profiles[s.source].name.clone();
-                    s.message = format!("已导入  ·  {}", p.apply(&mut a.workspace, name.clone()));
+                    s.message = trf!("已导入  ·  {}", p.apply(&mut a.workspace, name.clone()));
                     s.result = name;
                     a.save_session(cx);
                 }
             }))
         } else if s.busy {
-            actions = actions.child("正在读取…")
+            actions = actions.child(tr("正在读取…"))
         } else if selected > 0 {
-            actions = actions.child(button("预览导入", true, t, cx, |a, _, cx| {
+            actions = actions.child(button(tr("预览导入"), true, t, cx, |a, _, cx| {
                 a.preview_source(cx)
             }))
         }
@@ -499,22 +501,22 @@ impl MugiApp {
                 if !s.message.is_empty() {
                     &s.message
                 } else if profile.is_none() {
-                    "没有检测到可用配置"
+                    tr("没有检测到可用配置")
                 } else if selected == 0 {
-                    "选择要导入的数据"
+                    tr("选择要导入的数据")
                 } else {
-                    "仅导入一次，自动跳过重复项"
+                    tr("仅导入一次，自动跳过重复项")
                 },
                 t,
             )))
-            .child(button("刷新", false, t, cx, |a, _, cx| {
+            .child(button(tr("刷新"), false, t, cx, |a, _, cx| {
                 a.scan_sources(cx)
             }));
         column()
             .gap(px(if compact { 9. } else { 13. }))
             .child(header)
             .child(browsers)
-            .child(line("同步项目").child(note(format!("{selected}  /  2"), t)))
+            .child(line(tr("同步项目")).child(note(format!("{selected}  /  2"), t)))
             .child(items)
             .child(actions)
     }
@@ -572,13 +574,13 @@ impl MugiApp {
             .child(coats)
             .child(note(
                 [
-                    "黑猫",
-                    "橘猫",
-                    "白猫 · 灰色爱心",
-                    "三花",
-                    "美短 · 银虎斑",
-                    "狸花",
-                    "暹罗猫",
+                    tr("黑猫"),
+                    tr("橘猫"),
+                    tr("白猫 · 灰色爱心"),
+                    tr("三花"),
+                    tr("美短 · 银虎斑"),
+                    tr("狸花"),
+                    tr("暹罗猫"),
                 ][coat],
                 t,
             ))
@@ -587,9 +589,9 @@ impl MugiApp {
                     .justify_center()
                     .child(button(
                         if prefs.gumi {
-                            "已领养"
+                            tr("已领养")
                         } else {
-                            "领养 Gumi"
+                            tr("领养 Gumi")
                         },
                         prefs.gumi,
                         t,
@@ -601,9 +603,9 @@ impl MugiApp {
                     ))
                     .child(button(
                         if self.in_setup() {
-                            "以后再说"
+                            tr("以后再说")
                         } else {
-                            "关闭 Gumi"
+                            tr("关闭 Gumi")
                         },
                         false,
                         t,
@@ -625,11 +627,11 @@ impl MugiApp {
         let mut body = column()
             .gap(px(6.))
             .child(note(
-                "输入 @ 选择引擎，按 Tab 确认。输入框为空时按退格取消。",
+                tr("输入 @ 选择引擎，按 Tab 确认。输入框为空时按退格取消。"),
                 t,
             ))
             .child(
-                line("地址栏 AI 提问")
+                line(tr("地址栏 AI 提问"))
                     .id("ai-ask")
                     .h(px(35.))
                     .cursor_pointer()
@@ -644,11 +646,11 @@ impl MugiApp {
         }
         body = body
             .child(note(
-                "问题会写入网址，可能保留在历史记录中。部分网站需要登录或确认发送。",
+                tr("问题会写入网址，可能保留在历史记录中。部分网站需要登录或确认发送。"),
                 t,
             ))
             .child(
-                line("@all 三屏提问")
+                line(tr("@all 三屏提问"))
                     .id("ai-all")
                     .h(px(35.))
                     .cursor_pointer()
@@ -679,12 +681,15 @@ impl MugiApp {
                     .text_color(color)
                     .cursor_pointer()
                     .child(item.logo(color))
-                    .child(item.name)
+                    .child(tr(item.name))
                     .when_some(index, |row, i| {
                         row.child(
-                            div()
-                                .text_size(px(12.))
-                                .child(["左", "中", "右"].get(i).copied().unwrap_or("×")),
+                            div().text_size(px(12.)).child(
+                                [tr("左"), tr("中"), tr("右")]
+                                    .get(i)
+                                    .copied()
+                                    .unwrap_or("×"),
+                            ),
                         )
                     })
                     .on_click(cx.listener(move |app, _, _, cx| {
@@ -694,36 +699,58 @@ impl MugiApp {
                         } else if keys.len() < 3 {
                             keys.push(item.key.into());
                         } else {
-                            app.show_notice("请先取消一个已选助手", None, cx);
+                            app.show_notice(tr("请先取消一个已选助手"), None, cx);
                         }
                         cx.notify();
                     })),
             );
         }
         let names = trio_names(p);
-        body.child(note("按从左到右的顺序选择三家助手，点击已选项可取消。", t))
-            .child(choices)
-            .child(
-                row()
-                    .child(div().flex_1().child(note(
-                        if names.is_empty() {
-                            format!("已选 {}/3，选满后可使用 @all", p.ask_targets.len())
-                        } else {
-                            names
-                        },
-                        t,
-                    )))
-                    .child(button("清空选择", false, t, cx, |app, _, _| {
-                        app.workspace.preferences.ask_targets.clear()
-                    })),
-            )
+        body.child(note(
+            tr("按从左到右的顺序选择三家助手，点击已选项可取消。"),
+            t,
+        ))
+        .child(choices)
+        .child(
+            row()
+                .child(div().flex_1().child(note(
+                    if names.is_empty() {
+                        trf!("已选 {}/3，选满后可使用 @all", p.ask_targets.len())
+                    } else {
+                        names
+                    },
+                    t,
+                )))
+                .child(button(tr("清空选择"), false, t, cx, |app, _, _| {
+                    app.workspace.preferences.ask_targets.clear()
+                })),
+        )
+    }
+
+    fn language_picker(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        let mut picker = row().flex_wrap().gap(px(4.));
+        for (i, &(code, name)) in crate::i18n::LANGUAGES.iter().enumerate() {
+            picker = picker.child(button(
+                name,
+                i == crate::i18n::current(),
+                t,
+                cx,
+                move |app, _, cx| {
+                    app.workspace.preferences.ui_language = code.to_owned();
+                    crate::i18n::select(code);
+                    app.setup.default = system_browser::current();
+                    cx.refresh_windows();
+                },
+            ));
+        }
+        picker
     }
 
     fn preferences(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let p = &self.workspace.preferences;
         let dark = t.mode == ThemeMode::Dark;
         let side = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
-        let mut engines = line("搜索与提问").flex_wrap();
+        let mut engines = line(tr("搜索与提问")).flex_wrap();
         for &item in crate::search::PROVIDERS {
             let crate::search::Target::Search(engine) = item.target else {
                 continue;
@@ -739,7 +766,7 @@ impl MugiApp {
                     .bg(if selected { t.ink } else { t.hover })
                     .text_color(if selected { t.frame } else { t.ink })
                     .child(item.logo(if selected { t.frame } else { t.ink }))
-                    .child(item.name)
+                    .child(tr(item.name))
                     .on_click(cx.listener(move |a, _, _, cx| {
                         a.workspace.preferences.engine = engine;
                         a.workspace.preferences.custom_default.clear();
@@ -748,30 +775,38 @@ impl MugiApp {
             );
         }
         column()
+            .when(!self.in_setup(), |d| {
+                d.child(
+                    line(tr("mugi界面语言"))
+                        .flex_wrap()
+                        .child(self.language_picker(t, cx)),
+                )
+                .child(note(tr("仅更改 Mugi 界面，不影响网页语言。"), t))
+            })
             .child(
-                line("外观")
-                    .child(button("浅色", !dark, t, cx, |a, _, cx| {
+                line(tr("外观"))
+                    .child(button(tr("浅色"), !dark, t, cx, |a, _, cx| {
                         if a.workspace.theme == ThemeMode::Dark {
                             a.toggle_theme(cx)
                         }
                     }))
-                    .child(button("深色", dark, t, cx, |a, _, cx| {
+                    .child(button(tr("深色"), dark, t, cx, |a, _, cx| {
                         if a.workspace.theme == ThemeMode::Light {
                             a.toggle_theme(cx)
                         }
                     }))
                     .when(!self.in_setup(), |d| {
-                        d.child(button("减弱动效", p.reduced, t, cx, |a, _, _| {
+                        d.child(button(tr("减弱动效"), p.reduced, t, cx, |a, _, _| {
                             a.workspace.preferences.reduced ^= true
                         }))
                     }),
             )
             .child(
-                line("工具栏位置")
-                    .child(button("顶部", !side, t, cx, |a, _, _| {
+                line(tr("工具栏位置"))
+                    .child(button(tr("顶部"), !side, t, cx, |a, _, _| {
                         a.workspace.toolbar_mode = ToolbarMode::Top
                     }))
-                    .child(button("左侧栏内", side, t, cx, |a, _, _| {
+                    .child(button(tr("左侧栏内"), side, t, cx, |a, _, _| {
                         a.workspace.toolbar_mode = ToolbarMode::Sidebar;
                         a.sidebar_open = true;
                     })),
@@ -782,16 +817,16 @@ impl MugiApp {
                     .child(self.ask_settings(t, cx))
             })
             .child(
-                line("启动时")
+                line(tr("启动时"))
                     .child(button(
-                        "恢复上次页面",
+                        tr("恢复上次页面"),
                         !p.start_empty,
                         t,
                         cx,
                         |a, _, _| a.workspace.preferences.start_empty = false,
                     ))
                     .child(button(
-                        "打开空白页",
+                        tr("打开空白页"),
                         p.start_empty,
                         t,
                         cx,
@@ -842,6 +877,7 @@ impl MugiApp {
         let name = match s.default.as_str() {
             "Edge" => "Microsoft Edge",
             "Chrome" => "Google Chrome",
+            system_browser::OTHER_COPY => tr(system_browser::OTHER_COPY),
             v => v,
         };
         let front = row()
@@ -856,7 +892,7 @@ impl MugiApp {
                     .flex_1()
                     .min_w_0()
                     .gap(px(3.))
-                    .child(note("当前默认浏览器", t))
+                    .child(note(tr("当前默认浏览器"), t))
                     .child(
                         div()
                             .truncate()
@@ -867,9 +903,9 @@ impl MugiApp {
             )
             .child(button(
                 if done {
-                    "更改默认应用"
+                    tr("更改默认应用")
                 } else {
-                    "设为默认"
+                    tr("设为默认")
                 },
                 !done,
                 t,
@@ -953,11 +989,11 @@ impl MugiApp {
                 x += 1. + 1.12 * force.max(0.);
             }
             let state = if done {
-                "✓  已设为默认浏览器"
+                tr("✓  已设为默认浏览器")
             } else if s.registration_failed {
-                "注册失败，请重试"
+                tr("注册失败，请重试")
             } else {
-                "请在 Windows 中确认"
+                tr("请在 Windows 中确认")
             };
             let tray = row()
                 .justify_between()
@@ -983,15 +1019,15 @@ impl MugiApp {
         let compact = width < 670.;
         let mut tabs = column().gap(px(4.)).w_full();
         let sections = [
-            ("常规", "icons/ui/sliders-horizontal.svg"),
-            ("导入", "icons/ui/folder-open.svg"),
-            ("默认浏览器", "icons/ui/globe-2.svg"),
-            ("数据与下载", "icons/ui/download.svg"),
-            ("密码", "icons/ui/key.svg"),
-            ("扩展", "icons/ui/box.svg"),
+            (tr("常规"), "icons/ui/sliders-horizontal.svg"),
+            (tr("导入"), "icons/ui/folder-open.svg"),
+            (tr("默认浏览器"), "icons/ui/globe-2.svg"),
+            (tr("数据与下载"), "icons/ui/download.svg"),
+            (tr("密码"), "icons/ui/key.svg"),
+            (tr("扩展"), "icons/ui/box.svg"),
             ("Gumi", "icons/ui/orbit.svg"),
-            ("性能", "icons/ui/moon.svg"),
-            ("关于", "icons/ui/circle.svg"),
+            (tr("性能"), "icons/ui/moon.svg"),
+            (tr("关于"), "icons/ui/circle.svg"),
         ];
         for i in [0, 7, 3, 4, 5, 1, 2, 6, 8] {
             let (name, icon) = sections[i];
@@ -1022,7 +1058,7 @@ impl MugiApp {
                     })
                     .text_size(px(if compact { 12. } else { 14. }))
                     .text_color(color)
-                    .child(name)
+                    .child(div().when(!compact, |d| d.truncate()).child(name))
                     .when(i == 8 && updates::available(cx), |d| {
                         d.child(div().size(px(7.)).rounded_full().bg(rgb(0x45b985)))
                     })
@@ -1056,11 +1092,11 @@ impl MugiApp {
                 .preferences(t, cx)
                 .child({
                     use crate::workspace::WebColorMode::*;
-                    let mut colors = line("网页配色");
+                    let mut colors = line(tr("网页配色"));
                     for (label, mode) in [
-                        ("原生", Native),
-                        ("跟随 Mugi", Follow),
-                        ("强制深色", ForceDark),
+                        (tr("原生"), Native),
+                        (tr("跟随 Mugi"), Follow),
+                        (tr("强制深色"), ForceDark),
                     ] {
                         colors = colors.child(button(
                             label,
@@ -1077,11 +1113,11 @@ impl MugiApp {
                     colors
                 })
                 .child(note(
-                    "原生跟随系统。强制深色始终向网站请求深色主题，可在网站菜单中单独关闭自动调暗。",
+                    tr("原生跟随系统。强制深色始终向网站请求深色主题，可在网站菜单中单独关闭自动调暗。"),
                     t,
                 ))
                 .children(
-                    [("侧栏显示媒体播放栏", true), ("侧栏显示下载进度栏", false)]
+                    [(tr("侧栏显示媒体播放栏"), true), (tr("侧栏显示下载进度栏"), false)]
                         .into_iter()
                         .map(|(label, media)| {
                             let prefs = &self.workspace.preferences;
@@ -1107,8 +1143,8 @@ impl MugiApp {
                                 }))
                         }),
                 )
-                .child(line("首次设置").child(button(
-                    "重新运行首次引导",
+                .child(line(tr("首次设置")).child(button(
+                    tr("重新运行首次引导"),
                     false,
                     t,
                     cx,
@@ -1117,11 +1153,11 @@ impl MugiApp {
             6 => {
                 let mut tricks = row().flex_wrap().justify_center();
                 for (label, action) in [
-                    ("踩奶", "knead"),
-                    ("洗脸", "wash"),
-                    ("挠耳", "earScratch"),
-                    ("扑虫", "peekBug"),
-                    ("打滚", "roll"),
+                    (tr("踩奶"), "knead"),
+                    (tr("洗脸"), "wash"),
+                    (tr("挠耳"), "earScratch"),
+                    (tr("扑虫"), "peekBug"),
+                    (tr("打滚"), "roll"),
                 ] {
                     tricks = tricks.child(button(label, false, t, cx, move |a, _, _| {
                         a.gumi.borrow_mut().play(action)
@@ -1133,7 +1169,7 @@ impl MugiApp {
                         |d| d.child(tricks),
                     )
                     .child(note(
-                        "在新标签页移动鼠标、按住拖动毛线球，或滚动滚轮逗它玩。",
+                        tr("在新标签页移动鼠标、按住拖动毛线球，或滚动滚轮逗它玩。"),
                         t,
                     ))
             }
@@ -1162,7 +1198,7 @@ impl MugiApp {
                 column()
                     .flex_none()
                     .h_full()
-                    .w(px(if compact { 94. } else { 166. }))
+                    .w(px(if compact { 104. } else { 188. }))
                     .bg(t.frame)
                     .px(px(if compact { 6. } else { 12. }))
                     .py(px(16.))
@@ -1176,7 +1212,7 @@ impl MugiApp {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_size(px(16.))
-                                    .child("设置"),
+                                    .child(tr("设置")),
                             ),
                     )
                     .child(
@@ -1207,7 +1243,9 @@ impl MugiApp {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(sections[self.setup.tab].0),
                             )
-                            .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
+                            .child(button(tr("完成"), false, t, cx, |a, _, cx| {
+                                a.close_panel(cx)
+                            })),
                     )
                     .child(
                         div()
@@ -1227,7 +1265,14 @@ impl MugiApp {
         w.focus(&self.focus_handle, cx);
         if n == 1 {
             let space = self.workspace.current_space();
-            let name = space.name.clone();
+            let name = if !self.setup.replay
+                && space.name == "个人"
+                && space.icon == crate::workspace::SpaceIcon::Home
+            {
+                tr("个人").to_owned()
+            } else {
+                space.name.clone()
+            };
             self.space_icon_draft = space.icon;
             self.space_name_input.update(cx, |i, cx| {
                 i.set_value(name, w, cx);
@@ -1311,7 +1356,11 @@ impl MugiApp {
             .h(px(42.))
             .pl(px(18.))
             .child(mugi_mark(19., t.ink))
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Mugi 浏览器"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(tr("Mugi 浏览器")),
+            )
             .child(
                 div()
                     .flex_1()
@@ -1335,9 +1384,9 @@ impl MugiApp {
             .h(px(72.))
             .child(button(
                 if t.mode == ThemeMode::Dark {
-                    "浅色模式"
+                    tr("浅色模式")
                 } else {
-                    "深色模式"
+                    tr("深色模式")
                 },
                 false,
                 t,
@@ -1346,9 +1395,9 @@ impl MugiApp {
             ))
             .child(button(
                 if reduced {
-                    "开启动效"
+                    tr("开启动效")
                 } else {
-                    "减弱动效"
+                    tr("减弱动效")
                 },
                 false,
                 t,
@@ -1356,15 +1405,15 @@ impl MugiApp {
                 |a, _, _| a.workspace.preferences.reduced ^= true,
             ))
             .child(div().flex_1());
-        if !compact || n == 0 {
+        if !compact {
             footer = footer.child(dots).child(div().flex_1())
         }
         if n == 0 {
             footer = footer.child(button(
                 if self.setup.replay {
-                    "返回浏览器  »"
+                    tr("返回浏览器  »")
                 } else {
-                    "使用默认空间并跳过  »"
+                    tr("使用默认空间并跳过  »")
                 },
                 false,
                 t,
@@ -1372,17 +1421,17 @@ impl MugiApp {
                 |a, w, cx| a.finish_setup(w, cx),
             ))
         } else {
-            footer = footer.child(button("上一步", false, t, cx, move |a, w, cx| {
+            footer = footer.child(button(tr("上一步"), false, t, cx, move |a, w, cx| {
                 a.jump(n - 1, w, cx)
             }));
             if n != 1 || !self.space_name_input.read(cx).value().trim().is_empty() {
                 footer = footer.child(button(
                     match n {
-                        1 if self.setup.replay => "继续  →",
-                        1 => "创建空间  →",
-                        2 if self.setup.result.is_empty() => "稍后导入  →",
-                        6 => "进入 Mugi  →",
-                        _ => "继续  →",
+                        1 if self.setup.replay => tr("继续  →"),
+                        1 => tr("创建空间  →"),
+                        2 if self.setup.result.is_empty() => tr("稍后导入  →"),
+                        6 => tr("进入 Mugi  →"),
+                        _ => tr("继续  →"),
                     },
                     true,
                     t,
@@ -1483,9 +1532,19 @@ impl MugiApp {
                                 .h(px(width * 28. / 72.))
                                 .text_color(t.ink),
                         )
-                        .child(button("开始设置      →", true, t, cx, |a, w, cx| {
-                            a.jump(1, w, cx)
-                        })),
+                        .child(
+                            column()
+                                .gap(px(6.))
+                                .child(note(tr("mugi界面语言"), t))
+                                .child(self.language_picker(t, cx)),
+                        )
+                        .child(button(
+                            tr("开始设置      →"),
+                            true,
+                            t,
+                            cx,
+                            |a, w, cx| a.jump(1, w, cx),
+                        )),
                 )
                 .child(cat(if compact { 145. } else { 200. }, cx))
         } else {
@@ -1527,17 +1586,17 @@ impl MugiApp {
                     }
                     body = body
                         .child(title(if self.setup.replay {
-                            "设置当前 Space"
+                            tr("设置当前 Space")
                         } else {
-                            "创建你的第一个 Space"
+                            tr("创建你的第一个 Space")
                         }))
                         .child(note(
-                            "每个空间都有独立的标签、收藏和登录状态。以后可以再添加。",
+                            tr("每个空间都有独立的标签、收藏和登录状态。以后可以再添加。"),
                             t,
                         ))
                         .child(self.space_name_input.clone())
                         .child(icons)
-                        .child(note("给空间取个名字，再选一个图标。", t));
+                        .child(note(tr("给空间取个名字，再选一个图标。"), t));
                 }
                 2 => {
                     body = column()
@@ -1555,10 +1614,10 @@ impl MugiApp {
                                         .font_weight(FontWeight::BOLD)
                                         .child("02"),
                                 )
-                                .child(title("同步配置"))
+                                .child(title(tr("同步配置")))
                                 .child(div().flex_1())
                                 .child(note(
-                                    format!("导入到「{}」", self.workspace.current_space().name),
+                                    trf!("导入到「{}」", self.workspace.current_space().name),
                                     t,
                                 )),
                         )
@@ -1566,7 +1625,7 @@ impl MugiApp {
                 }
                 3 => {
                     body = body
-                        .child(title("按你的习惯浏览"))
+                        .child(title(tr("按你的习惯浏览")))
                         .child(self.preferences(t, cx))
                 }
                 4 => {
@@ -1585,7 +1644,7 @@ impl MugiApp {
                                         .font_weight(FontWeight::BOLD)
                                         .child("04"),
                                 )
-                                .child(title("默认浏览器")),
+                                .child(title(tr("默认浏览器"))),
                         )
                         .child(
                             column()
@@ -1597,17 +1656,17 @@ impl MugiApp {
                 5 => {
                     body = body
                         .items_center()
-                        .child(title("领养你的 Gumi"))
+                        .child(title(tr("领养你的 Gumi")))
                         .child(self.adoption(t, cx))
                 }
                 _ => {
-                    body = body.child(title("一切就绪。"));
+                    body = body.child(title(tr("一切就绪。")));
                     for (i, value) in [
                         (1, self.workspace.current_space().name.clone()),
                         (
                             2,
                             if self.setup.result.is_empty() {
-                                "稍后导入".into()
+                                tr("稍后导入").into()
                             } else {
                                 self.setup.result.clone()
                             },
@@ -1617,9 +1676,9 @@ impl MugiApp {
                             format!(
                                 "{}  ·  {}",
                                 if self.workspace.toolbar_mode == ToolbarMode::Top {
-                                    "顶部工具栏"
+                                    tr("顶部工具栏")
                                 } else {
-                                    "侧栏工具栏"
+                                    tr("侧栏工具栏")
                                 },
                                 self.workspace
                                     .preferences
@@ -1629,13 +1688,20 @@ impl MugiApp {
                                         .as_str())
                             ),
                         ),
-                        (4, self.setup.default.clone()),
+                        (
+                            4,
+                            if self.setup.default == system_browser::OTHER_COPY {
+                                tr(system_browser::OTHER_COPY).into()
+                            } else {
+                                self.setup.default.clone()
+                            },
+                        ),
                         (
                             5,
                             if self.workspace.preferences.gumi {
-                                "已领养"
+                                tr("已领养")
                             } else {
-                                "以后再说"
+                                tr("以后再说")
                             }
                             .into(),
                         ),

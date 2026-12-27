@@ -1,14 +1,15 @@
 use super::*;
+use crate::i18n::tr;
 use crate::updates::{self, State};
 
 impl MugiApp {
     pub(super) fn about_view(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let (message, checking, available) = match cx.global::<State>() {
-            State::Idle => ("尚未检查更新".to_string(), false, false),
-            State::Checking => ("正在检查更新…".into(), true, false),
-            State::Current => ("已是最新版本".into(), false, false),
-            State::Available(v) => (format!("发现新版本 v{v}"), false, true),
-            State::Failed => ("检查失败，请稍后重试".into(), false, false),
+            State::Idle => (tr("尚未检查更新").to_string(), false, false),
+            State::Checking => (tr("正在检查更新…").into(), true, false),
+            State::Current => (tr("已是最新版本").into(), false, false),
+            State::Available(v) => (trf!("发现新版本 v{v}", v = v), false, true),
+            State::Failed => (tr("检查失败，请稍后重试").into(), false, false),
         };
         let auto = !self.workspace.preferences.disable_update_check;
         let brand = column()
@@ -67,12 +68,12 @@ impl MugiApp {
                     .child(div().font_weight(FontWeight::MEDIUM).child(message)),
             )
             .when(!checking, |d| {
-                d.child(button("检查更新", true, t, cx, |_, _, cx| {
+                d.child(button(tr("检查更新"), true, t, cx, |_, _, cx| {
                     updates::check(cx)
                 }))
             })
             .when(checking, |d| d.h(px(35.)));
-        let switch = line("启动时自动检查更新")
+        let switch = line(tr("启动时自动检查更新"))
             .id("startup-update-check")
             .h(px(38.))
             .cursor_pointer()
@@ -85,7 +86,7 @@ impl MugiApp {
             .gap(px(18.))
             .child(hero)
             .child(column().gap(px(8.)).child(status).child(switch).child(note(
-                "每次启动只检查一次 GitHub 正式版，不会自动下载或安装。",
+                tr("每次启动只检查一次 GitHub 正式版，不会自动下载或安装。"),
                 t,
             )))
             .child(
@@ -96,12 +97,12 @@ impl MugiApp {
                     .pt(px(16.))
                     .children(
                         [
-                            ("GitHub 仓库", updates::REPO, false),
+                            (tr("GitHub 仓库"), updates::REPO, false),
                             (
                                 if available {
-                                    "查看新版本"
+                                    tr("查看新版本")
                                 } else {
-                                    "发布说明"
+                                    tr("发布说明")
                                 },
                                 updates::RELEASES,
                                 available,

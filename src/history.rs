@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     CommandMode, MugiApp, Panel,
     components::ui_icon,
@@ -44,7 +45,7 @@ fn local_time(ms: u64) -> Option<(String, String)> {
         SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local).ok()?;
     }
     Some((
-        format!("{} 年 {} 月 {} 日", local.wYear, local.wMonth, local.wDay),
+        trf!("{} 年 {} 月 {} 日", local.wYear, local.wMonth, local.wDay),
         format!("{:02}:{:02}", local.wHour, local.wMinute),
     ))
 }
@@ -115,9 +116,9 @@ impl MugiApp {
             list = list.child(
                 note(
                     if self.workspace.visits.is_empty() {
-                        "当前空间还没有浏览记录"
+                        tr("当前空间还没有浏览记录")
                     } else {
-                        "没有匹配的浏览记录"
+                        tr("没有匹配的浏览记录")
                     },
                     t,
                 )
@@ -127,7 +128,7 @@ impl MugiApp {
         }
         for &(i, v) in matches.iter().skip(page * PAGE).take(PAGE) {
             let (date, clock) =
-                local_time(v.time_ms).unwrap_or_else(|| ("未记录日期".into(), "".into()));
+                local_time(v.time_ms).unwrap_or_else(|| (tr("未记录日期").into(), "".into()));
             if date != last_day {
                 list = list.child(
                     note(date.clone(), t)
@@ -199,14 +200,19 @@ impl MugiApp {
         }
         let compact = m.width < 510.;
         let filters = row().flex_wrap().gap(px(5.)).children(
-            [("全部", 0), ("24 小时", 1), ("7 天", 7), ("30 天", 30)]
-                .into_iter()
-                .map(|(label, days)| {
-                    button(label, self.history.days == days, t, cx, move |a, _, _| {
-                        a.history.days = days;
-                        a.history.reset_results();
-                    })
-                }),
+            [
+                (tr("全部"), 0),
+                (tr("24 小时"), 1),
+                (tr("7 天"), 7),
+                (tr("30 天"), 30),
+            ]
+            .into_iter()
+            .map(|(label, days)| {
+                button(label, self.history.days == days, t, cx, move |a, _, _| {
+                    a.history.days = days;
+                    a.history.reset_results();
+                })
+            }),
         );
         column()
             .id("history-panel")
@@ -227,7 +233,7 @@ impl MugiApp {
                         div()
                             .text_size(px(19.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("浏览历史"),
+                            .child(tr("浏览历史")),
                     )
                     .child(
                         note(self.workspace.current_space().name.clone(), t)
@@ -235,7 +241,9 @@ impl MugiApp {
                             .min_w_0()
                             .truncate(),
                     )
-                    .child(button("关闭", false, t, cx, |a, _, cx| a.close_panel(cx))),
+                    .child(button(tr("关闭"), false, t, cx, |a, _, cx| {
+                        a.close_panel(cx)
+                    })),
             )
             .child(
                 row()
@@ -252,20 +260,26 @@ impl MugiApp {
             .child(
                 row()
                     .flex_wrap()
-                    .child(note(format!("{} 条", matches.len()), t).flex_1())
+                    .child(note(trf!("{} 条", matches.len()), t).flex_1())
                     .when(page > 0, |r| {
-                        r.child(button("上一页", false, t, cx, move |a, _, _| {
+                        r.child(button(tr("上一页"), false, t, cx, move |a, _, _| {
                             a.history.page = page - 1;
                             a.history.scroll = ScrollHandle::new();
                         }))
                     })
                     .when(page + 1 < pages, |r| {
-                        r.child(button("下一页", false, t, cx, move |a, _, _| {
+                        r.child(button(tr("下一页"), false, t, cx, move |a, _, _| {
                             a.history.page = page + 1;
                             a.history.scroll = ScrollHandle::new();
                         }))
                     })
-                    .child(button("清除浏览数据", false, t, cx, Self::open_clear_data)),
+                    .child(button(
+                        tr("清除浏览数据"),
+                        false,
+                        t,
+                        cx,
+                        Self::open_clear_data,
+                    )),
             )
             .into_any_element()
     }

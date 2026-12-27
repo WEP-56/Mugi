@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{MugiApp, webview::WebViewHost, workspace::ExtensionState};
 use anyhow::{Context as _, Result};
 use gpui::{Context, Window};
@@ -163,7 +164,7 @@ async fn hidden_host(
     let timer = executor.timer(std::time::Duration::from_secs(16));
     futures_lite::future::or(profile::wait_ready(host.subscribe()), async {
         timer.await;
-        anyhow::bail!("网页引擎启动超时")
+        anyhow::bail!(tr("网页引擎启动超时"))
     })
     .await?;
     Ok(host)
@@ -200,7 +201,7 @@ impl MugiApp {
                     .timer(std::time::Duration::from_secs(16));
                 futures_lite::future::or(profile::others(&host, action), async {
                     timer.await;
-                    anyhow::bail!("扩展操作超时，请刷新列表")
+                    anyhow::bail!(tr("扩展操作超时，请刷新列表"))
                 })
                 .await
             }
@@ -262,7 +263,7 @@ impl MugiApp {
                     profile::sync(&host, &space, &state, true, cx.background_executor()),
                     async {
                         timer.await;
-                        anyhow::bail!("同步超时")
+                        anyhow::bail!(tr("同步超时"))
                     },
                 )
                 .await?;
@@ -277,7 +278,7 @@ impl MugiApp {
             let _ = weak.update(cx, |app, cx| {
                 if let Err(e) = result {
                     app.extensions.retry = None;
-                    app.extensions.error = Some(format!("同步失败：{e:#}"));
+                    app.extensions.error = Some(trf!("同步失败：{e:#}", e = e));
                     cx.notify();
                 }
                 host.start_pending();
@@ -299,9 +300,9 @@ impl MugiApp {
         self.extensions.busy = Some((
             p.id,
             if matches!(op, Operation::Install) {
-                "正在下载…"
+                tr("正在下载…")
             } else {
-                "正在同步…"
+                tr("正在同步…")
             },
         ));
         self.extensions.error = None;
@@ -318,7 +319,7 @@ impl MugiApp {
                         .spawn(async move { package::download(p, &dest) })
                         .await?;
                     weak.update(cx, |app, cx| {
-                        app.extensions.busy = Some((p.id, "正在验签和解压…"));
+                        app.extensions.busy = Some((p.id, tr("正在验签和解压…")));
                         cx.notify()
                     })?;
                     let dest = dir.clone();
@@ -334,7 +335,7 @@ impl MugiApp {
                 let mut state = read()?;
                 let path = dir.join(p.id);
                 if let Some((stage, version)) = prepared {
-                    anyhow::ensure!(!state.iter().any(|s| s.key == p.id), "已安装");
+                    anyhow::ensure!(!state.iter().any(|s| s.key == p.id), tr("已安装"));
                     if path.try_exists()? {
                         fs::remove_dir_all(&path)?
                     }
@@ -350,13 +351,13 @@ impl MugiApp {
                     state
                         .iter_mut()
                         .find(|s| s.key == p.id)
-                        .context("尚未安装")?
+                        .context(tr("尚未安装"))?
                         .enabled = enabled;
                 } else if matches!(op, Operation::Remove) {
                     state.retain(|s| s.key != p.id);
                 }
                 let (space, mut hosts) = weak.update(cx, |app, cx| {
-                    app.extensions.busy = Some((p.id, "正在同步…"));
+                    app.extensions.busy = Some((p.id, tr("正在同步…")));
                     cx.notify();
                     let hosts = app.extension_hosts(cx);
                     (app.workspace.current.clone(), hosts)
@@ -387,7 +388,7 @@ impl MugiApp {
                         ),
                         async {
                             timer.await;
-                            anyhow::bail!("同步超时")
+                            anyhow::bail!(tr("同步超时"))
                         },
                     )
                     .await
@@ -430,9 +431,9 @@ impl MugiApp {
                         };
                         app.extensions.retry = Some((p, retry));
                         app.extensions.error = Some(if matches!(op, Operation::Retry) {
-                            format!("同步失败：{e:#}")
+                            trf!("同步失败：{e:#}", e = e)
                         } else {
-                            format!("{}：{e:#}", p.name)
+                            format!("{}: {e:#}", tr(p.name))
                         });
                     }
                 }

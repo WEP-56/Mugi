@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::tr;
 use crate::{
     storage,
     webview::{Event, WebViewHost},
@@ -215,9 +216,9 @@ impl MugiApp {
                         }
                     }
                 } else if setting {
-                    app.setup.data.message = "无法更改下载位置，请检查文件夹权限";
+                    app.setup.data.message = tr("无法更改下载位置，请检查文件夹权限");
                 } else {
-                    app.setup.data.folder = "无法读取下载位置".into();
+                    app.setup.data.folder = tr("无法读取下载位置").into();
                 }
                 cx.notify();
             });
@@ -230,7 +231,7 @@ impl MugiApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("选择下载位置".into()),
+            prompt: Some(tr("选择下载位置").into()),
         });
         cx.spawn(async move |weak, cx| {
             let Ok(Ok(Some(paths))) = pick.await else {
@@ -244,7 +245,7 @@ impl MugiApp {
                     return;
                 }
                 if storage::is_profile_path(&dir) {
-                    app.setup.data.message = "请选择浏览器数据目录以外的位置";
+                    app.setup.data.message = tr("请选择浏览器数据目录以外的位置");
                     cx.notify();
                     return;
                 }
@@ -282,9 +283,9 @@ impl MugiApp {
                 }
                 if app.workspace.current == space {
                     let message = if success {
-                        "已清除所选数据"
+                        tr("已清除所选数据")
                     } else {
-                        "清除未完成，请重试或检查 WebView2"
+                        tr("清除未完成，请重试或检查 WebView2")
                     };
                     if matches!(app.panel, Some(Panel::Settings)) && app.setup.tab == 3 {
                         app.setup.data.reset();
@@ -302,24 +303,28 @@ impl MugiApp {
     pub(super) fn data_view(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let data = &self.setup.data;
         let mut panel = column().child(note(
-            format!("仅影响当前空间「{}」", self.workspace.current_space().name),
+            trf!("仅影响当前空间「{}」", self.workspace.current_space().name),
             t,
         ));
         if let Some(selection) = data.selection {
             panel = panel
-                .child(
-                    line("清除浏览数据").child(button("返回", false, t, cx, |a, _, cx| {
+                .child(line(tr("清除浏览数据")).child(button(
+                    tr("返回"),
+                    false,
+                    t,
+                    cx,
+                    |a, _, cx| {
                         a.setup.data.reset();
                         a.download_folder(None, cx);
-                    })),
-                )
+                    },
+                )))
                 .child(
                     row().flex_wrap().children(
                         [
-                            ("1 小时", 1),
-                            ("24 小时", 24),
-                            ("7 天", 168),
-                            ("全部时间", 0),
+                            (tr("1 小时"), 1),
+                            (tr("24 小时"), 24),
+                            (tr("7 天"), 168),
+                            (tr("全部时间"), 0),
                         ]
                         .into_iter()
                         .map(|(name, hours)| {
@@ -334,7 +339,7 @@ impl MugiApp {
                 );
             for (i, (label, _)) in KINDS.into_iter().enumerate() {
                 panel = panel.child(
-                    line(label)
+                    line(tr(label))
                         .id(label)
                         .min_h(px(28.))
                         .cursor_pointer()
@@ -350,21 +355,21 @@ impl MugiApp {
             }
             panel = panel.child(note(
                 if selection.kinds[3] || selection.kinds[4] {
-                    "部分网站可能退出登录或丢失离线内容。保留密码、收藏、归档和下载文件。"
+                    tr("部分网站可能退出登录或丢失离线内容。保留密码、收藏、归档和下载文件。")
                 } else {
-                    "保留密码、收藏、归档、下载文件和未完成的下载。"
+                    tr("保留密码、收藏、归档、下载文件和未完成的下载。")
                 },
                 t,
             ));
             if selection.mask().0 == 0 {
-                return panel.child(note("请选择要清除的数据", t));
+                return panel.child(note(tr("请选择要清除的数据"), t));
             }
             if data.clearing.is_none() {
                 return panel.child(row().justify_end().child(button(
                     if data.confirm {
-                        "确认清除所选数据"
+                        tr("确认清除所选数据")
                     } else {
-                        "清除所选数据"
+                        tr("清除所选数据")
                     },
                     true,
                     t,
@@ -374,26 +379,34 @@ impl MugiApp {
             }
         } else {
             panel = panel
-                .child(line("浏览历史").child(button("查看历史", false, t, cx, Self::open_history)))
+                .child(line(tr("浏览历史")).child(button(
+                    tr("查看历史"),
+                    false,
+                    t,
+                    cx,
+                    Self::open_history,
+                )))
                 .child(note(
-                    format!(
+                    trf!(
                         "已记录 {} 条，最多保留最近 {} 条。",
                         self.workspace.visits.len(),
                         crate::history::LIMIT
                     ),
                     t,
                 ))
-                .child(
-                    line("下载").child(button("下载管理", false, t, cx, |a, w, cx| {
-                        a.open_activity(false, w, cx)
-                    })),
-                )
+                .child(line(tr("下载")).child(button(
+                    tr("下载管理"),
+                    false,
+                    t,
+                    cx,
+                    |a, w, cx| a.open_activity(false, w, cx),
+                )))
                 .child(
                     row()
                         .child(
                             note(
                                 if data.folder.is_empty() {
-                                    "正在读取下载位置…"
+                                    tr("正在读取下载位置…")
                                 } else {
                                     &data.folder
                                 },
@@ -403,10 +416,10 @@ impl MugiApp {
                             .flex_1()
                             .truncate(),
                         )
-                        .child(button("更改位置…", false, t, cx, Self::pick_folder)),
+                        .child(button(tr("更改位置…"), false, t, cx, Self::pick_folder)),
                 )
                 .child(
-                    line("每次下载时询问保存位置")
+                    line(tr("每次下载时询问保存位置"))
                         .id("ask-download")
                         .cursor_pointer()
                         .min_h(px(32.))
@@ -419,8 +432,8 @@ impl MugiApp {
                             cx.notify();
                         })),
                 )
-                .child(line("本地数据").child(button(
-                    "清除浏览数据…",
+                .child(line(tr("本地数据")).child(button(
+                    tr("清除浏览数据…"),
                     false,
                     t,
                     cx,
@@ -428,7 +441,7 @@ impl MugiApp {
                 )));
         }
         if data.clearing.is_some() {
-            panel = panel.child(note("正在清除所选数据…", t));
+            panel = panel.child(note(tr("正在清除所选数据…"), t));
         }
         if !data.message.is_empty() {
             panel = panel.child(note(data.message, t));

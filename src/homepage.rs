@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
 struct Photo {
@@ -25,6 +26,7 @@ pub fn render(theme: &str) -> String {
         )
     }).collect::<String>();
 
+    let placeholder = tr("搜索或输入网址");
     format!(r#"<!doctype html>
 <html lang="zh-CN" data-theme="{theme}"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -45,7 +47,7 @@ form input::placeholder{{color:var(--muted)}}.gallery{{columns:3 220px;column-ga
 @media(max-width:640px){{body{{padding:24px 18px}}.heading{{align-items:stretch;flex-direction:column;margin-top:42px}}form{{width:100%}}.gallery{{columns:2 145px;column-gap:10px}}figure{{margin-bottom:10px}}}}
 </style></head><body>
 <header><div class="brand"><img class="mark" src="file:///__mugi_icon__" alt=""><span>Mugi</span></div><span class="hint">A quieter place to begin.</span></header>
-<main><div class="heading"><h1>Editorial</h1><form id="search"><span aria-hidden="true">⌕</span><input id="q" aria-label="Search or enter a website" placeholder="搜索或输入网址" autocomplete="off"></form></div><div class="gallery">{photos}</div></main>
+<main><div class="heading"><h1>Editorial</h1><form id="search"><span aria-hidden="true">⌕</span><input id="q" aria-label="Search or enter a website" placeholder="{placeholder}" autocomplete="off"></form></div><div class="gallery">{photos}</div></main>
 <script>document.getElementById('search').addEventListener('submit',e=>{{e.preventDefault();const q=document.getElementById('q').value.trim();if(q)location.href='https://www.google.com/search?q='+encodeURIComponent(q)}});const mark=document.querySelector('.mark');mark.src='data:image/png;base64,{icon}';</script>
 </body></html>"#, icon = STANDARD.encode(include_bytes!("../icon.png")))
 }

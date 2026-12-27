@@ -1,4 +1,5 @@
 use super::{CATALOG, Product, profile, root, scripts};
+use crate::i18n::tr;
 use crate::{
     MugiApp,
     webview::{Event, WebViewHost},
@@ -25,13 +26,13 @@ async fn exchange(host: &WebViewHost, p: Product, data: Option<&str>) -> Result<
     let url = format!("{}mugi-sync.html", p.origin());
     let helper = WebViewHost::new_with_environment(
         host.parent_hwnd(),
-        host.environment().context("引擎已关闭")?,
+        host.environment().context(tr("引擎已关闭"))?,
         &url,
     )?;
     helper.set_visible(false)?;
     let events = helper.subscribe();
     profile::wait_ready(events.clone()).await?;
-    let view = helper.webview().context("无法创建同步页")?;
+    let view = helper.webview().context(tr("无法创建同步页"))?;
     let (tx, rx) = async_channel::bounded(1);
     let expected = url.clone();
     let mut token = 0;
@@ -73,19 +74,19 @@ async fn exchange(host: &WebViewHost, p: Product, data: Option<&str>) -> Result<
     loop {
         match events.recv().await? {
             Event::Visited(source, _) => {
-                ensure!(source == url, "同步页地址异常");
+                ensure!(source == url, tr("同步页地址异常"));
                 break;
             }
-            Event::Failed | Event::ProcessLost(_) => bail!("同步页已关闭"),
+            Event::Failed | Event::ProcessLost(_) => bail!(tr("同步页已关闭")),
             _ => {}
         }
     }
-    ensure!(helper.address_title()?.0 == url, "同步页已跳转");
+    ensure!(helper.address_title()?.0 == url, tr("同步页已跳转"));
     unsafe {
         view.PostWebMessageAsJson(&HSTRING::from(data.unwrap_or("null")))?;
     }
     let reply = rx.recv().await?;
-    ensure!(reply != "error", "无法读取或更新扩展配置");
+    ensure!(reply != "error", tr("无法读取或更新扩展配置"));
     Ok(serde_json::from_str(&reply)?)
 }
 
@@ -142,7 +143,7 @@ impl MugiApp {
                         return Ok(());
                     }
                     let mut hosts = weak.update(cx, |app, cx| app.extension_hosts(cx))?;
-                    let source = hosts.remove(&space).context("原空间已关闭")?;
+                    let source = hosts.remove(&space).context(tr("原空间已关闭"))?;
                     if !weak.update(cx, |app, _| app.extensions.enabled(p))? {
                         return Ok(());
                     }
@@ -150,7 +151,7 @@ impl MugiApp {
                     let (changed, scripts) = cx
                         .background_executor()
                         .spawn(async move {
-                            let snapshot = result.get("snapshot").context("扩展未返回配置")?;
+                            let snapshot = result.get("snapshot").context(tr("扩展未返回配置"))?;
                             let scripts =
                                 (result["compat"] == true).then(|| scripts::available(snapshot));
                             let bytes = serde_json::to_vec(snapshot)?;
@@ -185,21 +186,21 @@ impl MugiApp {
                             weak.update(cx, |app, _| {
                                 app.extensions.loaded.remove(&other);
                             })?;
-                            bail!("无法同步到其他空间：{e:#}");
+                            bail!(trf!("无法同步到其他空间：{e:#}", e = e));
                         }
                     }
                     Ok(())
                 },
                 async {
                     timer.await;
-                    bail!("同步超时")
+                    bail!(tr("同步超时"))
                 },
             )
             .await;
             if let Err(e) = result {
                 let _ = weak.update(cx, |app, cx| {
                     app.extensions.retry = Some((p, super::Operation::Retry));
-                    app.extensions.error = Some(format!("{} 配置同步失败：{e:#}", p.name));
+                    app.extensions.error = Some(trf!("{} 配置同步失败：{e:#}", tr(p.name), e = e));
                     cx.notify();
                 });
             }

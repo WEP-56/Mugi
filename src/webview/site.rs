@@ -1,5 +1,6 @@
 //! Native site details, queried only while the site sheet is open.
 use super::*;
+use crate::i18n::tr;
 use base64::Engine;
 use serde_json::{Value, json};
 
@@ -16,19 +17,19 @@ pub struct Permission {
 impl Permission {
     pub fn label(&self) -> &'static str {
         match self.kind {
-            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => "位置",
-            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => "麦克风",
-            COREWEBVIEW2_PERMISSION_KIND_CAMERA => "摄像头",
-            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => "通知",
-            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => "读取剪贴板",
-            COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => "传感器",
-            COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => "自动下载多个文件",
-            COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => "读写文件",
-            COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => "自动播放",
-            COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => "本机字体",
-            COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => "窗口管理",
-            COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => "MIDI 设备",
-            _ => "其他权限",
+            COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => tr("位置"),
+            COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => tr("麦克风"),
+            COREWEBVIEW2_PERMISSION_KIND_CAMERA => tr("摄像头"),
+            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => tr("通知"),
+            COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => tr("读取剪贴板"),
+            COREWEBVIEW2_PERMISSION_KIND_OTHER_SENSORS => tr("传感器"),
+            COREWEBVIEW2_PERMISSION_KIND_MULTIPLE_AUTOMATIC_DOWNLOADS => tr("自动下载多个文件"),
+            COREWEBVIEW2_PERMISSION_KIND_FILE_READ_WRITE => tr("读写文件"),
+            COREWEBVIEW2_PERMISSION_KIND_AUTOPLAY => tr("自动播放"),
+            COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS => tr("本机字体"),
+            COREWEBVIEW2_PERMISSION_KIND_WINDOW_MANAGEMENT => tr("窗口管理"),
+            COREWEBVIEW2_PERMISSION_KIND_MIDI_SYSTEM_EXCLUSIVE_MESSAGES => tr("MIDI 设备"),
+            _ => tr("其他权限"),
         }
     }
 }
@@ -212,10 +213,12 @@ impl Connection {
             Some("secure")
                 if certificate.is_some() && details["certificateNetworkError"].is_null() =>
             {
-                "HTTPS 连接已加密"
+                tr("HTTPS 连接已加密")
             }
-            Some("insecure" | "insecure-broken" | "neutral") => "连接存在风险，请勿输入敏感信息",
-            _ => "无法确认此连接的安全状态",
+            Some("insecure" | "insecure-broken" | "neutral") => {
+                tr("连接存在风险，请勿输入敏感信息")
+            }
+            _ => tr("无法确认此连接的安全状态"),
         };
         Self {
             description,
@@ -229,15 +232,17 @@ impl WebViewHost {
         let error = self.inner.borrow().navigation_error;
         let description = match error {
             Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT) => {
-                "证书与网站名称不匹配"
+                tr("证书与网站名称不匹配")
             }
-            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED) => "网站证书已过期",
-            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED) => "网站证书已被吊销",
-            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID) => "网站证书无效或不受信任",
-            Some(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED) => "找不到服务器地址",
-            Some(COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT) => "连接超时",
-            Some(_) => "与网站的连接未能完成",
-            None if target.starts_with("http://") => "HTTP 连接未加密",
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED) => tr("网站证书已过期"),
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED) => tr("网站证书已被吊销"),
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID) => {
+                tr("网站证书无效或不受信任")
+            }
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED) => tr("找不到服务器地址"),
+            Some(COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT) => tr("连接超时"),
+            Some(_) => tr("与网站的连接未能完成"),
+            None if target.starts_with("http://") => tr("HTTP 连接未加密"),
             None => return None,
         };
         Some(Connection::plain(description))
@@ -339,7 +344,7 @@ mod tests {
             assert!(
                 !Connection::from_state(&state)
                     .description
-                    .contains("已加密")
+                    .contains(tr("已加密"))
             );
         }
     }

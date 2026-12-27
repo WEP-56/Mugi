@@ -1,6 +1,7 @@
 //! Only consume WebView keys for actions that belong to the shell. Native
 //! accelerators still reach the focused page (print, save, find, F12, reload).
 use crate::MugiApp;
+use crate::i18n::tr;
 use anyhow::{Context as _, Result};
 use gpui::{Context, PathPromptOptions};
 use std::path::{Component, Path};
@@ -87,7 +88,7 @@ impl MugiApp {
             .and_then(|v| command.run(v))
         {
             tracing::warn!(%error, "WebView2 command unavailable");
-            self.show_notice("当前页面或 WebView2 版本不支持该操作", None, cx);
+            self.show_notice(tr("当前页面或 WebView2 版本不支持该操作"), None, cx);
         }
     }
     pub fn open_file(&mut self, cx: &mut Context<Self>) {
@@ -100,7 +101,7 @@ impl MugiApp {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("打开".into()),
+            prompt: Some(tr("打开").into()),
         });
         cx.spawn(async move |weak, cx| {
             let Ok(Ok(Some(paths))) = selection.await else {
@@ -113,7 +114,7 @@ impl MugiApp {
                 if let Some(url) = paths.first().and_then(|p| local_url(p)) {
                     app.go(&url, crate::CommandMode::New, None, None, cx);
                 } else {
-                    app.show_notice("请选择本地网页、PDF、图片、文本或音视频文件", None, cx);
+                    app.show_notice(tr("请选择本地网页、PDF、图片、文本或音视频文件"), None, cx);
                 }
             });
         })

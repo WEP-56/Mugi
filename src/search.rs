@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     CommandMode, MugiApp,
     workspace::{Engine, Preferences, Workspace},
@@ -124,7 +125,7 @@ pub fn trio(p: &Preferences) -> Option<[Provider; 3]> {
 
 pub fn trio_names(p: &Preferences) -> String {
     trio(p)
-        .map(|items| items.map(|item| item.name).join(" · "))
+        .map(|items| items.map(|item| tr(item.name)).join(" · "))
         .unwrap_or_default()
 }
 
@@ -173,7 +174,7 @@ pub struct Custom {
 impl Custom {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.name.trim().is_empty() || self.name.chars().count() > 40 {
-            return Err("请输入不超过 40 字的网站名称");
+            return Err(tr("请输入不超过 40 字的网站名称"));
         }
         if self.key.is_empty()
             || self.key.len() > 24
@@ -182,15 +183,15 @@ impl Custom {
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
         {
-            return Err("指令请用 1–24 位英文字母、数字、短横线或下划线");
+            return Err(tr("指令请用 1–24 位英文字母、数字、短横线或下划线"));
         }
         if PROVIDERS.iter().any(|v| v.key == self.key) {
-            return Err("该指令已由内置引擎使用");
+            return Err(tr("该指令已由内置引擎使用"));
         }
         if self.template.matches("%s").count() != 1 {
-            return Err("网址中需要一个 %s 作为搜索词占位符");
+            return Err(tr("网址中需要一个 %s 作为搜索词占位符"));
         }
-        let invalid = "请填写完整的 HTTP 或 HTTPS 网址，%s 应位于路径或参数中";
+        let invalid = tr("请填写完整的 HTTP 或 HTTPS 网址，%s 应位于路径或参数中");
         let url = url::Url::parse(&self.template).map_err(|_| invalid)?;
         if !matches!(url.scheme(), "http" | "https")
             || !url.has_host()
@@ -239,7 +240,7 @@ impl Choice {
     }
     pub fn name(&self) -> &str {
         match self {
-            Self::Builtin(v) => v.name,
+            Self::Builtin(v) => tr(v.name),
             Self::Site(v) => &v.name,
         }
     }
@@ -477,14 +478,14 @@ impl Preferences {
             .iter()
             .any(|s| s.key == site.key && Some(s) != old)
         {
-            return Err("该指令已被其他网站使用");
+            return Err(tr("该指令已被其他网站使用"));
         }
         if let Some(old) = old {
             let slot = self
                 .custom_sites
                 .iter_mut()
                 .find(|s| *s == old)
-                .ok_or("该网站已变更，请重新编辑")?;
+                .ok_or(tr("该网站已变更，请重新编辑"))?;
             if old.key == self.custom_default {
                 self.custom_default = site.key.clone();
             }

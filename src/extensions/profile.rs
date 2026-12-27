@@ -1,4 +1,5 @@
 use super::{CATALOG, OtherAction, State, root};
+use crate::i18n::tr;
 use crate::webview::{Event, WebViewHost};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
@@ -21,7 +22,7 @@ async fn list(profile: &ICoreWebView2Profile7) -> Result<Vec<Extension>> {
                 Ok(())
             }),
         ))?;
-        let list = rx.recv().await??.context("无法读取扩展列表")?;
+        let list = rx.recv().await??.context(tr("无法读取扩展列表"))?;
         let mut n = 0;
         list.Count(&mut n)?;
         Ok((0..n)
@@ -72,7 +73,7 @@ async fn add(
     // reporting a timeout or issuing another AddBrowserExtension.
     let timer = executor.timer(std::time::Duration::from_secs(12));
     let ext = futures_lite::future::or(
-        async { rx.recv().await??.context("WebView2 未返回扩展") },
+        async { rx.recv().await??.context(tr("WebView2 未返回扩展")) },
         async {
             timer.await;
             // The old registration already has this ID. Only the completion
@@ -93,7 +94,7 @@ async fn add(
     .await?;
     if id(&ext)? != key {
         change(&ext, None).await?;
-        anyhow::bail!("运行时返回了不同的扩展 ID")
+        anyhow::bail!(tr("运行时返回了不同的扩展 ID"))
     }
     Ok(ext)
 }
@@ -115,7 +116,7 @@ fn other_extensions_exclude_catalog_ids() {
 }
 
 fn profile7(host: &WebViewHost) -> Result<ICoreWebView2Profile7> {
-    let view = host.webview().context("网页引擎未就绪")?;
+    let view = host.webview().context(tr("网页引擎未就绪"))?;
     unsafe { Ok(view.cast::<ICoreWebView2_13>()?.Profile()?.cast()?) }
 }
 
@@ -128,11 +129,11 @@ pub async fn others(host: &WebViewHost, action: OtherAction) -> Result<Vec<Other
         OtherAction::Remove(key) => Some((key, None)),
     };
     if let Some((key, enabled)) = target {
-        anyhow::ensure!(outside_catalog(&key), "请通过内置扩展列表操作");
+        anyhow::ensure!(outside_catalog(&key), tr("请通过内置扩展列表操作"));
         let ext = items
             .iter()
             .find(|e| id(e).is_ok_and(|v| v == key))
-            .context("扩展已不存在，请刷新列表")?;
+            .context(tr("扩展已不存在，请刷新列表"))?;
         change(ext, enabled).await?;
         items = list(&profile).await?;
     }
@@ -212,7 +213,7 @@ pub async fn sync(
         }
         .await;
         if let Err(e) = result {
-            errors.push(format!("{}：{e:#}", p.name));
+            errors.push(format!("{}: {e:#}", tr(p.name)));
         }
     }
     anyhow::ensure!(errors.is_empty(), "{}", errors.join(" · "));
@@ -227,11 +228,11 @@ pub async fn wait_ready(events: async_channel::Receiver<Event>) -> Result<()> {
             _ => {}
         }
     }
-    anyhow::bail!("网页引擎启动失败")
+    anyhow::bail!(tr("网页引擎启动失败"))
 }
 
 pub(super) async fn restart(host: &WebViewHost, p: super::Product) -> Result<()> {
-    let view = host.webview().context("引擎已关闭")?;
+    let view = host.webview().context(tr("引擎已关闭"))?;
     let profile = unsafe {
         view.cast::<ICoreWebView2_13>()?
             .Profile()?
@@ -241,7 +242,7 @@ pub(super) async fn restart(host: &WebViewHost, p: super::Product) -> Result<()>
     let ext = extensions
         .iter()
         .find(|e| id(e).is_ok_and(|v| v == p.id))
-        .context("扩展已卸载")?;
+        .context(tr("扩展已卸载"))?;
     change(ext, Some(false)).await?;
     change(ext, Some(true)).await
 }

@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui::{
     App, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, Point, SharedString, Window,
     WindowControlArea, div, prelude::*, px,
@@ -360,7 +361,7 @@ impl MugiApp {
                     .text_size(px(13.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui_icon("icons/ui/private.svg", icon_size.min(21.), color))
-                    .when(show_name, |d| d.child("无痕浏览"))
+                    .when(show_name, |d| d.child(tr("无痕浏览")))
             })
             .when(show_name && !self.workspace.is_private(), |d| {
                 d.child(crate::wordmarks::render(ink, cx))
@@ -573,7 +574,7 @@ impl MugiApp {
         let display_label = url
             .as_deref()
             .map(domain)
-            .unwrap_or_else(|| "搜索或输入网址".to_string());
+            .unwrap_or_else(|| tr("搜索或输入网址").to_string());
         let text_color = if url.is_some() {
             theme.ink
         } else {

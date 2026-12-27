@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, MouseButton, MouseDownEvent, SharedString, Window,
     div, prelude::*, px,
@@ -378,7 +379,7 @@ impl MugiApp {
                     .justify_center()
                     .text_color(theme.muted)
                     .text_xs()
-                    .child("拖到这里添加高频收藏")
+                    .child(tr("拖到这里添加高频收藏"))
                     .child(self.drop_zone(Zone::Bookmarks("bm-favorites".into()))),
             );
         }
@@ -430,7 +431,7 @@ impl MugiApp {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
                             .hover(move |s| s.text_color(ink).bg(hover_bg))
-                            .child("收藏夹")
+                            .child(tr("收藏夹"))
                             .child(
                                 self.motion
                                     .chevron("bm-root", bookmarks_expanded, 13., muted),
@@ -521,7 +522,7 @@ impl MugiApp {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
-                            .child("固定标签页"),
+                            .child(tr("固定标签页")),
                     )
                     .when_some(
                         self.workspace.active_tab().map(|t| t.id.clone()),
@@ -600,7 +601,7 @@ impl MugiApp {
                             .child(ui_icon("icons/ui/plus.svg", 18.0, muted)),
                     )
                     .when(!compact, |d| {
-                        d.child(div().flex_1().truncate().child("新建标签页"))
+                        d.child(div().flex_1().truncate().child(tr("新建标签页")))
                             .child(kbd_badge("Ctrl T", muted))
                     })
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
@@ -1069,7 +1070,7 @@ impl MugiApp {
                         .child(crate::motion::hover_fill(8., hover_bg))
                         .hover(|s| s)
                         .child(ui_icon("icons/ui/plus.svg", 14.0, muted))
-                        .child("添加收藏")
+                        .child(tr("添加收藏"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_bookmark_editor(None, &parent_id, None, None, window, cx);
                         })),
@@ -1226,7 +1227,7 @@ impl MugiApp {
                         .child(crate::motion::hover_fill(8., hover_bg))
                         .hover(|s| s)
                         .child(ui_icon("icons/ui/plus.svg", 15.0, muted))
-                        .child("添加标签页")
+                        .child(tr("添加标签页"))
                         .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                             this.open_command(CommandMode::New, Some(fid.clone()), window, cx);
                         })),
@@ -1689,7 +1690,7 @@ impl MugiApp {
                     .child(cell),
             );
         }
-        let mut drag = self.drag_item(&g.anchor, "分屏组合");
+        let mut drag = self.drag_item(&g.anchor, tr("分屏组合"));
         drag.whole = true;
         let focus = g.focus.clone();
         div()

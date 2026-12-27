@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use anyhow::{Context, Result};
 use std::{
     fs::{File, OpenOptions},
@@ -60,7 +61,11 @@ fn choice(scheme: &str) -> String {
             return name.into();
         }
     }
-    if id.is_empty() { "未知".into() } else { id }
+    if id.is_empty() {
+        tr("未知").into()
+    } else {
+        id
+    }
 }
 pub fn current() -> String {
     let a = choice("https");
@@ -94,7 +99,7 @@ pub fn register() -> Result<()> {
     }
     set(&format!(r"Software\Classes\{PROG}"), "URL Protocol", "")?;
     set(caps, "ApplicationName", "Mugi")?;
-    set(caps, "ApplicationDescription", "Mugi 浏览器")?;
+    set(caps, "ApplicationDescription", tr("Mugi 浏览器"))?;
     set(caps, "ApplicationIcon", &icon)?;
     for scheme in ["http", "https"] {
         set(&format!(r"{caps}\URLAssociations"), scheme, PROG)?;

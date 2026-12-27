@@ -1,5 +1,6 @@
 //! One session writer for ordinary windows. Private windows never join that session.
 use super::*;
+use crate::i18n::tr;
 use gpui::{Global, WeakEntity, WindowHandle, WindowId};
 use std::rc::{Rc, Weak};
 use tempfile::TempDir;
@@ -80,7 +81,7 @@ fn open(
         bounds.origin.y += shift.min(available.bottom() - bounds.bottom());
     }
     let title = if private.is_some() {
-        "Mugi · 无痕浏览"
+        tr("Mugi · 无痕浏览")
     } else {
         "Mugi"
     };
@@ -173,7 +174,7 @@ impl MugiApp {
             return;
         }
         if self.writer_missing(cx) || self.save_failed {
-            self.show_notice("无法保存空间列表，请稍后再试", None, cx);
+            self.show_notice(tr("无法保存空间列表，请稍后再试"), None, cx);
             return;
         }
         let space = self.workspace.current.clone();
@@ -186,11 +187,11 @@ impl MugiApp {
                     .get(&space)
                     .is_some_and(|d| d.downloads.iter().any(|d| d.active()))
             {
-                self.show_notice("请先完成或取消此空间的下载", None, cx);
+                self.show_notice(tr("请先完成或取消此空间的下载"), None, cx);
                 return;
             }
             if app.extensions.busy.is_some() || app.clearing_data(&space) {
-                self.show_notice("正在处理空间数据，请稍后再试", None, cx);
+                self.show_notice(tr("正在处理空间数据，请稍后再试"), None, cx);
                 return;
             }
         }
@@ -232,7 +233,7 @@ impl MugiApp {
                 None => match tempfile::Builder::new().prefix("Mugi-InPrivate-").tempdir() {
                     Ok(dir) => Rc::new(dir),
                     Err(_) => {
-                        self.show_notice("无法创建无痕窗口，请检查临时目录权限", None, cx);
+                        self.show_notice(tr("无法创建无痕窗口，请检查临时目录权限"), None, cx);
                         return;
                     }
                 },
@@ -246,7 +247,7 @@ impl MugiApp {
         cx.spawn(async move |weak, cx| {
             if let Err(e) = task.await {
                 tracing::error!(%e,"open browser window");
-                let _ = weak.update(cx, |app, cx| app.show_notice("无法创建窗口", None, cx));
+                let _ = weak.update(cx, |app, cx| app.show_notice(tr("无法创建窗口"), None, cx));
             }
         })
         .detach();
@@ -561,20 +562,20 @@ impl MugiApp {
                         dest.closing.is_none()
                             && !dest.in_setup()
                             && !dest.activity.fullscreen.active(),
-                        "目标窗口暂时无法接收标签"
+                        tr("目标窗口暂时无法接收标签")
                     );
                     let parent = hwnd(w)?;
                     let id = item.id;
                     let (page, pending) = weak.update(cx, |src, cx| -> Result<_> {
                         anyhow::ensure!(
                             src.private.is_some() == dest.private.is_some(),
-                            "普通窗口和无痕窗口之间不能移动标签"
+                            tr("普通窗口和无痕窗口之间不能移动标签")
                         );
                         anyhow::ensure!(
                             src.closing.is_none()
                                 && src.workspace.current == item.space
                                 && src.workspace.can_transfer(&id, &dest.workspace),
-                            "标签或空间已改变"
+                            tr("标签或空间已改变")
                         );
                         if let Some(page) = src.live.get(&id) {
                             page.host.reparent(parent)?;
@@ -604,7 +605,7 @@ impl MugiApp {
             });
             if let Err(error) = result {
                 let _ = weak.update(cx, |src, cx| {
-                    src.show_notice(&format!("无法移动标签 · {error}"), None, cx)
+                    src.show_notice(&trf!("无法移动标签 · {error}", error = error), None, cx)
                 });
             }
         })

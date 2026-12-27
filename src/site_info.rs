@@ -1,3 +1,4 @@
+use crate::i18n::tr;
 use crate::{
     MugiApp, Panel,
     setup::{button, column, note, row},
@@ -39,7 +40,7 @@ impl MugiApp {
             .get(tab)
             .filter(|p| p.visible && !p.failed && !p.loading)
         else {
-            self.show_notice("网页尚未加载完成", None, cx);
+            self.show_notice(tr("网页尚未加载完成"), None, cx);
             return;
         };
         let Some(origin) = page
@@ -61,18 +62,17 @@ impl MugiApp {
                 let result = site::security(&view)
                     .with_timeout(Duration::from_secs(4), cx.background_executor())
                     .await;
-                let _ =
-                    weak.update(cx, |app, cx| {
-                        if let Some(Panel::SiteInfo(info)) = &mut app.panel
-                            && info.opened == opened
-                        {
-                            info.connection =
-                                Some(result.ok().and_then(Result::ok).unwrap_or_else(|| {
-                                    Connection::plain("无法确认此连接的安全状态")
-                                }));
-                            cx.notify();
-                        }
-                    });
+                let _ = weak.update(cx, |app, cx| {
+                    if let Some(Panel::SiteInfo(info)) = &mut app.panel
+                        && info.opened == opened
+                    {
+                        info.connection =
+                            Some(result.ok().and_then(Result::ok).unwrap_or_else(|| {
+                                Connection::plain(tr("无法确认此连接的安全状态"))
+                            }));
+                        cx.notify();
+                    }
+                });
             })
             .detach();
         }
@@ -134,9 +134,9 @@ impl MugiApp {
                     Action::Read => "",
                     Action::Clear => {
                         if site::clear(&view, &origin).await.is_ok() {
-                            "已清除，请刷新网页"
+                            tr("已清除，请刷新网页")
                         } else {
-                            "部分数据可能未清除，请重试"
+                            tr("部分数据可能未清除，请重试")
                         }
                     }
                     Action::AllowNotifications => {
@@ -149,9 +149,9 @@ impl MugiApp {
                         .await
                         .is_ok()
                         {
-                            "已允许 Windows 通知，请刷新网页"
+                            tr("已允许 Windows 通知，请刷新网页")
                         } else {
-                            "当前引擎无法允许通知"
+                            tr("当前引擎无法允许通知")
                         }
                     }
                     Action::Reset(kind) => {
@@ -164,9 +164,9 @@ impl MugiApp {
                         .await
                         .is_ok()
                         {
-                            "已撤销，刷新后可重新询问"
+                            tr("已撤销，刷新后可重新询问")
                         } else {
-                            "撤销失败，请重试"
+                            tr("撤销失败，请重试")
                         }
                     }
                 };
@@ -184,7 +184,7 @@ impl MugiApp {
                             info.message = msg;
                             info.data = data;
                         }
-                        Err(_) => info.message = "操作超时，请重新打开网站信息",
+                        Err(_) => info.message = tr("操作超时，请重新打开网站信息"),
                     }
                     cx.notify();
                 }
@@ -209,7 +209,7 @@ impl MugiApp {
         // A Windows modal dialog pumps messages. Enter it outside GPUI's update.
         cx.spawn(async move |weak, cx| {
             if site::show_certificate(parent, &der).is_err() {
-                let _ = weak.update(cx, |app, cx| app.show_notice("无法显示证书", None, cx));
+                let _ = weak.update(cx, |app, cx| app.show_notice(tr("无法显示证书"), None, cx));
             }
         })
         .detach();
@@ -225,7 +225,7 @@ impl MugiApp {
             div().min_w_0().flex_1().child(
                 info.connection
                     .as_ref()
-                    .map_or("正在检查连接…", |c| c.description),
+                    .map_or(tr("正在检查连接…"), |c| c.description),
             ),
         );
         if info
@@ -233,7 +233,7 @@ impl MugiApp {
             .as_ref()
             .is_some_and(|c| c.certificate.is_some())
         {
-            connection = connection.child(button("查看证书", false, t, cx, Self::certificate));
+            connection = connection.child(button(tr("查看证书"), false, t, cx, Self::certificate));
         }
         let mut body = column()
             .id("site-body")
@@ -245,13 +245,15 @@ impl MugiApp {
                 div()
                     .mt(px(6.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("网站权限"),
+                    .child(tr("网站权限")),
             );
         if info.busy {
-            body = body.child(note("正在更新…", t));
+            body = body.child(note(tr("正在更新…"), t));
         } else {
             match &info.data.permissions {
-                Some(items) if items.is_empty() => body = body.child(note("没有记住的权限决定", t)),
+                Some(items) if items.is_empty() => {
+                    body = body.child(note(tr("没有记住的权限决定"), t))
+                }
                 Some(items) => {
                     for (i, grant) in items.iter().enumerate() {
                         let kind = grant.kind;
@@ -260,14 +262,21 @@ impl MugiApp {
                                 .id(("permission", i))
                                 .flex_none()
                                 .child(div().flex_1().child(grant.label()))
-                                .child(note(if grant.allowed { "允许" } else { "阻止" }, t))
-                                .child(button("撤销", false, t, cx, move |a, _, cx| {
+                                .child(note(
+                                    if grant.allowed {
+                                        tr("允许")
+                                    } else {
+                                        tr("阻止")
+                                    },
+                                    t,
+                                ))
+                                .child(button(tr("撤销"), false, t, cx, move |a, _, cx| {
                                     a.site_action(Action::Reset(kind), cx)
                                 })),
                         );
                     }
                 }
-                None => body = body.child(note("当前无法读取网站权限", t)),
+                None => body = body.child(note(tr("当前无法读取网站权限"), t)),
             }
             if !self.workspace.is_private()
                 && info.origin.starts_with("https://")
@@ -278,7 +287,7 @@ impl MugiApp {
                 })
             {
                 body = body.child(button(
-                    "允许本站发送 Windows 通知",
+                    tr("允许本站发送 Windows 通知"),
                     false,
                     t,
                     cx,
@@ -286,10 +295,10 @@ impl MugiApp {
                 ));
             }
             let counts = [
-                info.data.cookies.map(|n| format!("{n} 个 Cookie")),
+                info.data.cookies.map(|n| trf!("{n} 个 Cookie", n = n)),
                 info.data
                     .bytes
-                    .map(|n| format!("可统计存储约 {}", crate::activity_ui::bytes(n))),
+                    .map(|n| trf!("可统计存储约 {}", crate::activity_ui::bytes(n))),
             ]
             .into_iter()
             .flatten()
@@ -300,24 +309,24 @@ impl MugiApp {
                     div()
                         .mt(px(6.))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .child("网站数据"),
+                        .child(tr("网站数据")),
                 )
                 .child(note(
                     if counts.is_empty() {
-                        "无法统计网站数据".into()
+                        tr("无法统计网站数据").into()
                     } else {
                         counts
                     },
                     t,
                 ));
             if info.confirm {
-                body=body.child(note("将清除这个来源的本地和离线数据，以及此域名可用的 Cookie。共享 Cookie 的子域名和其他端口也可能退出登录。",t));
+                body=body.child(note(tr("将清除这个来源的本地和离线数据，以及此域名可用的 Cookie。共享 Cookie 的子域名和其他端口也可能退出登录。"),t));
             }
             body = body.child(
                 row()
                     .justify_end()
                     .when(info.confirm, |r| {
-                        r.child(button("取消", false, t, cx, |a, _, _| {
+                        r.child(button(tr("取消"), false, t, cx, |a, _, _| {
                             if let Some(Panel::SiteInfo(info)) = &mut a.panel {
                                 info.confirm = false
                             }
@@ -325,9 +334,9 @@ impl MugiApp {
                     })
                     .child(button(
                         if info.confirm {
-                            "确认清除"
+                            tr("确认清除")
                         } else {
-                            "清除网站数据…"
+                            tr("清除网站数据…")
                         },
                         info.confirm,
                         t,
@@ -359,12 +368,12 @@ impl MugiApp {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(18.))
-                            .child("网站信息"),
+                            .child(tr("网站信息")),
                     )
                     .child(
                         note(
                             if self.workspace.is_private() {
-                                "无痕窗口".into()
+                                tr("无痕窗口").into()
                             } else {
                                 self.workspace.current_space().name.clone()
                             },
@@ -374,7 +383,9 @@ impl MugiApp {
                         .flex_1()
                         .truncate(),
                     )
-                    .child(button("完成", false, t, cx, |a, _, cx| a.close_panel(cx))),
+                    .child(button(tr("完成"), false, t, cx, |a, _, cx| {
+                        a.close_panel(cx)
+                    })),
             )
             .child(body)
             .into_any_element()
