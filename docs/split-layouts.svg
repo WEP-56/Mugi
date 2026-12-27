@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 212" width="1120" height="212" role="img" aria-labelledby="title">
+  <title id="title">Mugi split layouts — two panes, three panes, four panes and @all</title>
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0V24" fill="none" stroke="#30353a" stroke-width="1.4"/>
+    </pattern>
+    <pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse">
+      <rect width="8" height="8" fill="#2a2728"/>
+      <path d="M-1 1L1-1M0 8L8 0M7 9L9 7" stroke="#914a34"/>
+    </pattern>
+    <g id="frame">
+      <rect width="228" height="128" rx="9" fill="#15181b" stroke="#88939c" stroke-width="1.5"/>
+      <path d="M10 12H40M45 12H55M60 12H70" stroke="#71808c" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="215" cy="12" r="3" fill="#ff693b"/>
+    </g>
+  </defs>
+  <rect width="1120" height="212" fill="#15181b"/>
+  <rect width="1120" height="212" fill="url(#grid)"/>
+  <g fill="#303840" stroke="#61707b" font-family="Consolas, monospace" font-size="17" letter-spacing="2" text-anchor="middle">
+    <g transform="translate(32 26)">
+      <use href="#frame"/>
+      <rect x="8" y="24" width="103" height="96" rx="4"/>
+      <rect x="117" y="24" width="103" height="96" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <text x="114" y="159" fill="#d6dde1" stroke="none">01 / PAIR</text>
+    </g>
+    <g transform="translate(308 26)">
+      <use href="#frame"/>
+      <rect x="8" y="24" width="103" height="96" rx="4"/>
+      <rect x="117" y="24" width="103" height="45" rx="4"/>
+      <rect x="117" y="75" width="103" height="45" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <text x="114" y="159" fill="#d6dde1" stroke="none">02 / STACK</text>
+    </g>
+    <g transform="translate(584 26)">
+      <use href="#frame"/>
+      <rect x="8" y="24" width="103" height="45" rx="4"/>
+      <rect x="8" y="75" width="103" height="45" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <rect x="117" y="24" width="103" height="45" rx="4"/>
+      <rect x="117" y="75" width="103" height="45" rx="4"/>
+      <text x="114" y="159" fill="#d6dde1" stroke="none">03 / GRID</text>
+    </g>
+    <g transform="translate(860 26)">
+      <use href="#frame"/>
+      <rect x="8" y="24" width="66" height="96" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <rect x="81" y="24" width="66" height="96" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <rect x="154" y="24" width="66" height="96" rx="4" fill="url(#hatch)" stroke="#ff693b"/>
+      <text x="114" y="159" fill="#ff936f" stroke="none">04 / @all</text>
+    </g>
+  </g>
+</svg>
