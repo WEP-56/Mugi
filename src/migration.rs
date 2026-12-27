@@ -80,7 +80,7 @@ impl Profile {
             Connection::open_with_flags(path,OpenFlags::SQLITE_OPEN_READ_ONLY).ok().and_then(|db|{
             db.busy_timeout(std::time::Duration::from_millis(500)).ok()?;
             let query=if firefox{"SELECT COUNT(*) FROM moz_places WHERE last_visit_date>0 AND (url LIKE 'https://%' OR url LIKE 'http://%')"}else{"SELECT COUNT(*) FROM urls WHERE last_visit_time>0 AND hidden=0 AND (url LIKE 'https://%' OR url LIKE 'http://%')"};
-            db.query_row(query,[],|r|r.get(0)).ok()
+            db.query_row(query,[],|r|r.get::<_,i64>(0)).ok().and_then(|n|usize::try_from(n).ok())
         })
         };
         [bookmarks, history]
@@ -124,7 +124,7 @@ impl Profile {
                     Ok(Visit {
                         url: r.get(0)?,
                         title: r.get(1)?,
-                        time_ms: r.get(2)?,
+                        time_ms: r.get::<_, i64>(2)?.max(0) as u64,
                     })
                 })? {
                     let v = row?;

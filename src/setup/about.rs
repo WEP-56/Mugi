@@ -99,6 +99,11 @@ impl MugiApp {
                         [
                             (tr("GitHub 仓库"), updates::REPO, false),
                             (
+                                tr("笔记致谢 · Quiet"),
+                                "https://github.com/s1dashu/quiet-md",
+                                false,
+                            ),
+                            (
                                 if available {
                                     tr("查看新版本")
                                 } else {

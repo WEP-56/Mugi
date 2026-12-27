@@ -14,10 +14,14 @@ use crate::theme::{LayoutMetrics, Theme};
 use crate::workspace::{BookmarkFolder, BookmarkItem, BookmarkNode, Folder, Tab, ToolbarMode};
 use crate::{BookmarkOpenTarget, CommandMode, MenuKind, Panel};
 
-// Archive and Add take 32px each, with 16px padding/margin around the
-// switcher. Each 32px slot after the first also needs a 4px gap.
+// Two 28px dock tools and 30px Spaces with 2px gaps.
+const DOCK_TOOL: f32 = 28.;
+const SPACE_WIDTH: f32 = 30.;
+const SPACE_GAP: f32 = 2.;
+const SWITCH_MARGIN: f32 = 4.;
 fn dock_range(inner: f32, count: usize, current: usize) -> std::ops::Range<usize> {
-    let slots = (((inner - 80. + 4.) / 36.).floor() as usize).max(1);
+    let room = inner - 3. * DOCK_TOOL - 2. * SWITCH_MARGIN;
+    let slots = (((room + SPACE_GAP) / (SPACE_WIDTH + SPACE_GAP)).floor() as usize).max(1);
     if count <= slots {
         return 0..count;
     }
@@ -35,7 +39,7 @@ fn dock_keeps_current_and_reserves_more() {
         for current in 0..32 {
             let range = dock_range(width as f32, 32, current);
             assert!(range.contains(&current));
-            assert!(80 + (range.len() + 1) * 36 - 4 <= width);
+            assert!(92 + (range.len() + 1) * 32 - 2 <= width);
         }
     }
 }
@@ -112,7 +116,11 @@ impl MugiApp {
             .iter()
             .position(|s| s.id == self.workspace.current)
             .unwrap_or_default();
-        let visible = dock_range(width - 2. * pad, spaces.len(), selected);
+        let visible = dock_range(
+            width - 2. * pad + if self.notes_enabled() { 0. } else { DOCK_TOOL },
+            spaces.len(),
+            selected,
+        );
         let overflow = visible.len() < spaces.len();
         let current_space_id = self.workspace.current.clone();
         let pinned_ids = space.pinned.clone();
@@ -641,7 +649,7 @@ impl MugiApp {
                 })
                 .into_any_element();
         }
-        // Bottom dock: Archive | Space Switcher Icons | Add
+        // Bottom dock: Archive | Notes | Space Switcher Icons | Add
         let muted = theme.muted;
         let ink = theme.ink;
         let hover_bg = theme.hover;
@@ -649,11 +657,20 @@ impl MugiApp {
         let space_shadow = theme.shadow();
         let archive_open = matches!(self.panel, Some(Panel::Archive));
 
-        let more = tool_button("all-spaces", 32., 7., muted, ink, hover_bg, false, false)
-            .child(ui_icon("icons/ui/ellipsis.svg", 18., muted))
-            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                this.open_menu(MenuKind::Spaces, window.mouse_position(), None, cx);
-            }));
+        let more = tool_button(
+            "all-spaces",
+            SPACE_WIDTH,
+            7.,
+            muted,
+            ink,
+            hover_bg,
+            false,
+            false,
+        )
+        .child(ui_icon("icons/ui/ellipsis.svg", 17., muted))
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            this.open_menu(MenuKind::Spaces, window.mouse_position(), None, cx);
+        }));
         let bottom_dock = div()
             .flex_none()
             .px(px(pad))
@@ -673,24 +690,94 @@ impl MugiApp {
                     .gap(px(2.0))
             })
             .child(
-                tool_button(
-                    "bottom-archive-btn",
-                    32.0,
-                    7.0,
-                    if archive_open { ink } else { muted },
-                    ink,
-                    hover_bg,
-                    archive_open,
-                    false,
-                )
-                .child(ui_icon(
-                    "icons/ui/archive.svg",
-                    18.0,
-                    if archive_open { ink } else { muted },
-                ))
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.open_archive(window, cx);
-                })),
+                div()
+                    .flex()
+                    .flex_none()
+                    .when(compact, |d| d.flex_col().gap(px(2.)))
+                    .child(
+                        div()
+                            .id("bottom-dock-actions")
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .h(px(DOCK_TOOL))
+                            .rounded(px(8.))
+                            .when(self.notes_enabled(), |d| {
+                                let note_open = matches!(self.panel, Some(Panel::Notes));
+                                let archive_button = tool_button(
+                                    "bottom-archive-btn",
+                                    DOCK_TOOL - 2.,
+                                    7.,
+                                    if archive_open { ink } else { muted },
+                                    ink,
+                                    hover_bg,
+                                    archive_open,
+                                    false,
+                                )
+                                .child(ui_icon(
+                                    "icons/ui/archive.svg",
+                                    16.,
+                                    if archive_open { ink } else { muted },
+                                ))
+                                .on_click(
+                                    cx.listener(|a, _: &ClickEvent, w, cx| a.open_archive(w, cx)),
+                                );
+                                let notes_button =
+                                    tool_button(
+                                        "bottom-notes-btn",
+                                        DOCK_TOOL - 2.,
+                                        7.,
+                                        if note_open { ink } else { muted },
+                                        ink,
+                                        hover_bg,
+                                        note_open,
+                                        false,
+                                    )
+                                    .child(ui_icon(
+                                        "icons/ui/book-open.svg",
+                                        16.,
+                                        if note_open { ink } else { muted },
+                                    ))
+                                    .on_click(cx.listener(
+                                        |a, _: &ClickEvent, w, cx| a.open_notes(None, w, cx),
+                                    ));
+                                d.child(archive_button)
+                                    .child(
+                                        div()
+                                            .w(px(4.))
+                                            .flex_none()
+                                            .h(px(12.))
+                                            .flex()
+                                            .justify_center()
+                                            .child(div().w(px(1.)).h_full().bg(muted.opacity(0.35))),
+                                    )
+                                    .child(notes_button)
+                            })
+                            .when(!self.notes_enabled(), |d| {
+                                d.child(
+                                    tool_button(
+                                        "bottom-archive-btn",
+                                        DOCK_TOOL,
+                                        7.,
+                                        if archive_open { ink } else { muted },
+                                        ink,
+                                        hover_bg,
+                                        archive_open,
+                                        false,
+                                    )
+                                    .child(ui_icon(
+                                        "icons/ui/archive.svg",
+                                        17.,
+                                        if archive_open { ink } else { muted },
+                                    ))
+                                    .on_click(
+                                        cx.listener(|a, _: &ClickEvent, w, cx| {
+                                            a.open_archive(w, cx)
+                                        }),
+                                    ),
+                                )
+                            }),
+                    ),
             )
             .child(if compact {
                 more.into_any_element()
@@ -698,9 +785,8 @@ impl MugiApp {
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(4.0))
-                    .px(px(5.0))
-                    .mx(px(3.0))
+                    .gap(px(SPACE_GAP))
+                    .mx(px(SWITCH_MARGIN))
                     .children(spaces[visible].iter().map(|s| {
                         let sid = s.id.clone();
                         let sid_ctx = s.id.clone();
@@ -711,7 +797,7 @@ impl MugiApp {
                             .unwrap_or(if is_current { ink } else { muted });
                         let mut btn = div()
                             .id(SharedString::from(format!("space-btn-{sid}")))
-                            .w(px(32.0))
+                            .w(px(SPACE_WIDTH))
                             .h(px(30.0))
                             .rounded(px(8.0))
                             .flex()
@@ -749,7 +835,7 @@ impl MugiApp {
             .child(
                 tool_button(
                     "bottom-add-btn",
-                    32.0,
+                    DOCK_TOOL,
                     7.0,
                     muted,
                     ink,
@@ -1442,6 +1528,7 @@ impl MugiApp {
             row = row.hover(move |s| s.text_color(ink));
         }
 
+        row = row.children(self.note_badge(&tab.id, tab.url(), theme, cx));
         if !compact && !tab.sleeping {
             let close_icon = if is_pinned {
                 "icons/ui/minus.svg"
@@ -1477,7 +1564,12 @@ impl MugiApp {
 }
 
 #[derive(Clone)]
-struct PaneTip(String, gpui::Hsla, gpui::Hsla, crate::browser::Markers);
+pub(crate) struct PaneTip(
+    pub String,
+    pub gpui::Hsla,
+    pub gpui::Hsla,
+    pub crate::browser::Markers,
+);
 impl gpui::Render for PaneTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
@@ -1591,6 +1683,7 @@ impl MugiApp {
                             .when(!narrow, |d| d.child(label)),
                     )
                 })
+                .children(self.note_badge(id, t.url(), theme, cx))
                 .when(busy, |d| {
                     d.child(
                         div()

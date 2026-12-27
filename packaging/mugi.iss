@@ -26,6 +26,8 @@ Source: "..\target\release\mugi.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\gumi\LICENSE-PawCursor"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\LICENSE-OpenArc.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\LICENSE-Quiet.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\docs\Quiet-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\LICENSE-ternlet.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\assets\browsers\NOTICE.txt"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -60,11 +62,28 @@ begin
 end;
 
 // Registration is opt-in from Mugi. Leave other copies and Windows UserChoice alone.
+procedure RemoveNoteExtension(Ext: String);
+begin
+  RegDeleteValue(HKCU, 'Software\Classes\.' + Ext + '\OpenWithProgids', 'Mugi.Markdown');
+  RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\SystemFileAssociations\.' + Ext + '\shell\MugiNote');
+end;
+
 procedure CurUninstallStepChanged(Step: TUninstallStep);
 var
   Command: String;
 begin
   if Step <> usUninstall then Exit;
+  if RegQueryStringValue(HKCU, 'Software\Classes\Mugi.Markdown\shell\open\command', '', Command)
+    and (CompareText(Command, ExpandConstant('"{app}\mugi.exe" --note "%1"')) = 0) then
+  begin
+    RemoveNoteExtension('md');
+    RemoveNoteExtension('markdown');
+    RemoveNoteExtension('mdown');
+    RemoveNoteExtension('mdx');
+    RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'Mugi.Markdown');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Mugi\Notebook\Capabilities');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\Mugi.Markdown');
+  end;
   if RegQueryStringValue(HKCU, 'Software\Classes\Mugi.BrowserURL\shell\open\command', '', Command)
     and (CompareText(Command, ExpandConstant('"{app}\mugi.exe" "%1"')) = 0) then
   begin

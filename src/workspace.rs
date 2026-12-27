@@ -263,6 +263,8 @@ fn read_web_color_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<WebColo
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Preferences {
     #[serde(default)]
+    pub(crate) notes: crate::notes::Settings,
+    #[serde(default)]
     pub ui_language: String,
     #[serde(default)]
     pub gumi: bool,

@@ -160,9 +160,12 @@ impl Target {
             } else {
                 return None;
             };
-            // A file always opens in a new tab. Never pass a local path to
+            // Files open in the browser or notebook. Never pass a local path to
             // the link drop code (bookmarks, favorites or replacing a URL).
             let event = if let Offer::File(url) = &data.1 {
+                if !layout.note_drop && crate::system_browser::notebook::valid_launch(url) {
+                    return None;
+                }
                 if !drop {
                     unsafe {
                         *effect = operation;

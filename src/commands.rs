@@ -16,9 +16,12 @@ pub fn accelerator(key: u32, ctrl: bool, alt: bool, shift: bool) -> Option<u32> 
         (false, true, false, 0x44) => Some(0x4c), // Alt+D, like Ctrl+L
         (false, true, false, 0x31..=0x39 | 0x46) => Some(0x200 | key),
         (true, true, false, 0x25 | 0x27) => Some(0x300 | key),
-        (true, false, true, 9 | 0x2e | 0x42..=0x44 | 0x48 | 0x4c | 0x4e | 0x53 | 0x54 | 0xbb) => {
-            Some(0x100 | key)
-        }
+        (
+            true,
+            false,
+            true,
+            9 | 0x2e | 0x42..=0x44 | 0x48 | 0x4c | 0x4d | 0x4e | 0x53 | 0x54 | 0xbb,
+        ) => Some(0x100 | key),
         (
             true,
             false,
@@ -57,7 +60,7 @@ impl PageCommand {
     }
 }
 
-/// Only the Windows picker and a file drop may introduce a local path. Keep
+/// Accept picker and drop paths, plus explicitly validated Markdown launches. Keep
 /// file URLs out of the URL protocol handler, pasted web links and suggestions.
 pub fn local_url(path: &Path) -> Option<String> {
     if !path.is_absolute()
@@ -69,6 +72,7 @@ pub fn local_url(path: &Path) -> Option<String> {
         "htm" | "html" | "xhtml" | "pdf" | "txt" | "json" | "xml" | "svg" | "jpg" | "jpeg"
         | "png" | "bmp" | "ico" | "gif" | "webp" | "avif" | "mp3" | "mp4" | "wav" | "ogg"
         | "webm" => {}
+        _ if quiet_editor::Format::of(path) == Some(quiet_editor::Format::Markdown) => {}
         _ => return None,
     }
     Some(url::Url::from_file_path(path).ok()?.into())
@@ -91,28 +95,52 @@ impl MugiApp {
             self.show_notice(tr("当前页面或 WebView2 版本不支持该操作"), None, cx);
         }
     }
-    pub fn open_file(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_local(
+        &mut self,
+        url: &str,
+        dropped: bool,
+        w: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(path) = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.to_file_path().ok())
+            && quiet_editor::Format::of(&path) == Some(quiet_editor::Format::Markdown)
+        {
+            if !self.notes_enabled() || self.in_setup() {
+                self.show_notice(tr("当前窗口未启用记事本"), None, cx);
+            } else if dropped && !self.workspace.preferences.notes.drop_files {
+                self.show_notice(tr("已关闭拖入 Markdown 文件"), None, cx);
+            } else {
+                self.note_file(path, w, cx);
+            }
+            return;
+        }
+        self.go(url, crate::CommandMode::New, None, None, cx);
+    }
+    pub fn open_file(&mut self, w: &mut gpui::Window, cx: &mut Context<Self>) {
         if self.in_setup() || self.editing.is_some() {
             return;
         }
         self.close_panel(cx);
         let space = self.workspace.current.clone();
         let selection = cx.prompt_for_paths(PathPromptOptions {
+            extensions: None,
             files: true,
             directories: false,
             multiple: false,
             prompt: Some(tr("打开").into()),
         });
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(w, async move |weak, cx| {
             let Ok(Ok(Some(paths))) = selection.await else {
                 return;
             };
-            let _ = weak.update(cx, |app, cx| {
+            let _ = weak.update_in(cx, |app, w, cx| {
                 if space != app.workspace.current {
                     return;
                 }
                 if let Some(url) = paths.first().and_then(|p| local_url(p)) {
-                    app.go(&url, crate::CommandMode::New, None, None, cx);
+                    app.open_local(&url, false, w, cx);
                 } else {
                     app.show_notice(tr("请选择本地网页、PDF、图片、文本或音视频文件"), None, cx);
                 }

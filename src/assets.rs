@@ -276,7 +276,7 @@ impl AssetSource for MugiAssets {
                 Some(include_bytes!("../assets/photos/sora-vertical.webp"))
             }
             "photos/vault.webp" => Some(include_bytes!("../assets/photos/vault.webp")),
-            _ => None,
+            _ => return quiet_editor::assets::Assets.load(path),
         };
         Ok(bytes.map(Cow::Borrowed))
     }

@@ -157,7 +157,9 @@ pub fn start(app: &mut App, launches: async_channel::Receiver<String>) {
             };
             let _ = target.update(cx, |this, w, cx| {
                 w.activate_window();
-                if !url.is_empty() {
+                if crate::system_browser::notebook::valid_launch(&url) {
+                    this.open_local(&url, false, w, cx);
+                } else if !url.is_empty() {
                     this.go(&url, CommandMode::New, None, None, cx);
                 }
             });
@@ -415,6 +417,7 @@ impl MugiApp {
         }));
     }
     pub fn release_session(&mut self, cx: &mut App) {
+        self.notes.flush(cx);
         self.clear_password_clipboard();
         self.pending_save = None;
         // Only the closing window owns these WebView2 operations.

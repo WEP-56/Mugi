@@ -807,7 +807,11 @@ impl MugiApp {
                     "icons/ui/win-close.svg",
                     WindowControlArea::Close,
                     true,
-                    Some(Box::new(|_, window, _| window.remove_window())),
+                    Some(Box::new(cx.listener(|a, _, window, cx| {
+                        if a.can_close_notes(cx) {
+                            window.remove_window();
+                        }
+                    }))),
                 ))
         } else {
             let _ = cx;

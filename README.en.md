@@ -101,6 +101,14 @@ To make Mugi your default browser, press <kbd>Ctrl</kbd> + <kbd>,</kbd>, choose 
 | Command bar | Press `Ctrl` + `K` to search tabs, bookmarks and history in the current Space. |
 | Import | Press `Ctrl` + `,` to open Settings, preview bookmarks and history, and import them. |
 
+## Notes
+
+Open the notes list next to Archive. On a single webpage press `Ctrl + Shift + M` to start a side note. Select text on the page and click **Quote**. Tabs on the same registrable domain share a notes indicator. Standalone notes can fill the content area. Regular Spaces share local notes. Private windows hide them.
+
+In **Settings → Notebook**, turn this experimental feature on or off, choose editing or reading mode by extension, or register **Open with Mugi** on Windows. Drop .md, .markdown, .mdown or .mdx files to edit them in place. Quiet rich-text XML stays in the notes library.
+
+Thanks to [Quiet by s1dashu](https://github.com/s1dashu/quiet-md) for the native editor, reading view and document engine adapted for Mugi. [MIT license](docs/LICENSE-Quiet.txt) · [Third-party notices](docs/Quiet-NOTICES.txt)
+
 ## Build
 
 Windows x64 · Rustup · MSVC C++ toolchain · Windows SDK · WebView2 Runtime

@@ -898,6 +898,7 @@ impl WebViewHost {
                                 if let Some(key) =
                                     crate::commands::accelerator(key, ctrl, alt, shift)
                                     && (tab || matches!(key, 0x4e | 0x14e))
+                                    && (key != 0x14d || (!private && crate::notes::SHORTCUT.get()))
                                 {
                                     args.SetHandled(true)?;
                                     let _ = tx.try_send(Event::Key(key));

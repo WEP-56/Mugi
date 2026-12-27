@@ -345,7 +345,7 @@ impl MugiApp {
                 .values()
                 .any(|space| space.tabs.contains_key(id))
         });
-        let in_setup = self.in_setup();
+        let in_setup = self.in_setup() || self.notes.full();
         let gumi_new = self.gumi_new();
         let space = self.workspace.layout();
         self.live.retain(|id, p| {
@@ -738,7 +738,8 @@ impl MugiApp {
                                 0x148 => this.open_archive(window, cx),
                                 0x12e => this.open_clear_data(window, cx),
                                 0x4b => this.open_command(CommandMode::New, None, window, cx),
-                                0x4f => this.open_file(cx),
+                                0x4f => this.open_file(window,cx),
+                                0x14d => this.new_note(window,cx),
                                 0x53 if this.workspace.layout().active==id => this.page_command(crate::commands::PageCommand::Save,cx),
                                 0x143 => this.on_copy_current(&crate::CopyCurrentUrl, window, cx),
                                 0x14c => this.toggle_theme(cx),

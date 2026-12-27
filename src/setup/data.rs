@@ -228,6 +228,7 @@ impl MugiApp {
     fn pick_folder(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let space = self.workspace.current.clone();
         let pick = cx.prompt_for_paths(PathPromptOptions {
+            extensions: None,
             files: false,
             directories: true,
             multiple: false,

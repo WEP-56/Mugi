@@ -1,11 +1,14 @@
 [package]
 name = "mugi"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 license = "MIT"
 publish = false
 
 [dependencies]
+quiet_editor = { path = "vendor/quiet" }
+psl = "2"
+dirs = "7"
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 async-lock = "3"
 futures-lite = "2"
@@ -20,7 +23,7 @@ anyhow = "1"
 gpui = { version = "=0.3.0", default-features = false, features = ["windows-manifest"] }
 gpui_platform = { version = "=0.3.0", default-features = false }
 raw-window-handle = "0.6.2"
-rusqlite = { version = "0.34", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 semver = "1"
 serde_json = "1"
 windows-core = "0.62.2"
@@ -91,3 +94,14 @@ incremental = false
 [profile.release]
 debug = 0
 strip = "debuginfo"
+
+[patch.crates-io]
+gpui = { path = "vendor/quiet/vendor/gpui/crates/gpui" }
+gpui_platform = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform" }
+gpui_platform_apple = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform_apple" }
+gpui_platform_ios = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform_ios" }
+gpui_platform_linux = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform_linux" }
+gpui_platform_web = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform_web" }
+gpui_platform_windows = { path = "vendor/quiet/vendor/gpui/crates/gpui_platform_windows" }
+gpui_renderer_wgpu = { path = "vendor/quiet/vendor/gpui/crates/gpui_renderer_wgpu" }
+gpui_sum_tree = { path = "vendor/quiet/vendor/gpui/crates/sum_tree" }

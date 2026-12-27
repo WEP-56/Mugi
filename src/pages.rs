@@ -142,7 +142,12 @@ impl MugiApp {
         let sidebar_toolbar = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
         let top = if sidebar_toolbar { m.page_top() } else { m.bar };
         let left = m.rail;
-        let right = m.edge;
+        let right = m.edge
+            + if self.notes.split() {
+                self.note_width(m) + m.edge
+            } else {
+                0.
+            };
         let bottom = m.edge;
 
         let space = self.workspace.layout().clone();
@@ -171,6 +176,9 @@ impl MugiApp {
             .bottom(px(bottom))
             .flex();
 
+        if self.notes.full() {
+            return container;
+        }
         if self.gumi_new() {
             return container;
         }
@@ -401,9 +409,11 @@ impl MugiApp {
             .rounded(px(radius))
             // Keep the outer shadow independent of content clipping, including
             // when the content is an opaque WebView2 child window.
-            .shadow(theme.page_shadow(split, focused))
+            .shadow(theme.page_shadow(split, focused && !self.notes.split_focused()))
             .when(
-                split && (focused || self.pane_hover.as_deref() == Some(tab_id)),
+                split
+                    && !self.notes.split_focused()
+                    && (focused || self.pane_hover.as_deref() == Some(tab_id)),
                 |d| {
                     let hot = self.pane_hover.as_deref() == Some(tab_id);
                     let tint: Hsla = rgb(if theme.is_dark() { 0x92b5ff } else { 0x2456cc }).into();
@@ -426,7 +436,7 @@ impl MugiApp {
                     .child(content),
             );
 
-        if split && !focused {
+        if split && (!focused || self.notes.split_focused()) {
             let focus_id = tab_id_owned.clone();
             well = well.on_mouse_down(
                 MouseButton::Left,

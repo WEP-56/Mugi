@@ -616,5 +616,24 @@
     "仅更改 Mugi 界面，不影响网页语言。": "Changes only the Mugi interface. Webpage language stays the same.",
     "收件箱": "Inbox",
     "工作笔记": "Work notes"
-  }
+  },
+  "点击“新建笔记”创建富文本，也可按 Ctrl+Shift+M 新建默认格式。": "Click New note for a rich-text note, or press Ctrl+Shift+M to create the default format.",
+  "导出笔记…": "Export note…",
+  "另存为…": "Save a copy as…",
+  "删除笔记": "Delete note",
+  "笔记已导出": "Note exported",
+  "无法保存笔记副本": "Could not save note copy",
+  "另存时请保留原文件扩展名": "Keep the original file extension when saving a copy",
+  "无法选择保存位置": "Could not choose a save location",
+  "回收站": "Recycle Bin",
+  "在 Windows 回收站中还原或彻底删除笔记。还原后请刷新笔记库，外部文件需重新打开。": "Restore or permanently delete notes in the Windows Recycle Bin. After restoring, refresh the library. Reopen files stored outside the library manually.",
+  "打开回收站": "Open Recycle Bin",
+  "无法打开回收站": "Could not open the Recycle Bin",
+  "刷新笔记库": "Refresh library",
+  "笔记库已刷新": "Note library refreshed",
+  "无法刷新笔记库": "Could not refresh the note library",
+  "无法将笔记移至回收站": "Could not move note to the Recycle Bin",
+  "笔记已移至回收站": "Note moved to the Recycle Bin",
+  "已移至回收站，但笔记列表更新失败": "Moved to the Recycle Bin, but the note list could not be updated",
+  "请先处理笔记保存错误": "Resolve the note save error first"
 }

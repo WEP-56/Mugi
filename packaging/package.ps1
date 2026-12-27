@@ -30,7 +30,7 @@ $temp = Join-Path $dist ([IO.Path]::GetRandomFileName())
 $zip = [System.IO.Compression.ZipFile]::Open($temp, 'Create')
 try {
     foreach ($path in @($exe.FullName, "$root\LICENSE", "$root\gumi\LICENSE-PawCursor", "$root\docs\LICENSE-OpenArc.txt",
-        "$root\docs\LICENSE-ternlet.txt", "$root\assets\browsers\NOTICE.txt")) {
+        "$root\docs\LICENSE-ternlet.txt", "$root\docs\LICENSE-Quiet.txt", "$root\docs\Quiet-NOTICES.txt", "$root\assets\browsers\NOTICE.txt")) {
         [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $path, [IO.Path]::GetFileName($path))
     }
     [void]$zip.CreateEntry('Mugi.portable')

@@ -11,6 +11,7 @@ mod about;
 mod custom_search;
 mod data;
 mod extensions;
+mod notebook;
 mod passwords;
 mod performance;
 
@@ -34,6 +35,8 @@ pub struct Setup {
     drawer: Option<Instant>,
     paw: Option<Instant>,
     registration_failed: bool,
+    notes_registered: bool,
+    notes_failed: bool,
     message: String,
     result: String,
     token: u64,
@@ -1028,8 +1031,9 @@ impl MugiApp {
             ("Gumi", "icons/ui/orbit.svg"),
             (tr("性能"), "icons/ui/moon.svg"),
             (tr("关于"), "icons/ui/circle.svg"),
+            (tr("记事本"), "icons/ui/book-open.svg"),
         ];
-        for i in [0, 7, 3, 4, 5, 1, 2, 6, 8] {
+        for i in [0, 7, 3, 4, 5, 9, 1, 2, 6, 8] {
             let (name, icon) = sections[i];
             let selected = self.setup.tab == i;
             let color = if selected { t.ink } else { t.muted };
@@ -1077,6 +1081,10 @@ impl MugiApp {
                         }
                         if i == 5 {
                             a.other_extensions(crate::extensions::OtherAction::Refresh, w, cx);
+                        }
+                        if i == 9 {
+                            a.setup.notes_registered = system_browser::notebook::registered();
+                            a.setup.notes_failed = false;
                         }
                         a.setup.tab = i;
                         a.setup.data.reset();
@@ -1174,6 +1182,7 @@ impl MugiApp {
                     ))
             }
             7 => self.performance_view(t, cx),
+            9 => self.notebook_view(t,cx),
             8 => self.about_view(t, cx),
             1 => self.import_view(t, cx),
             2 => self.default_view(t, w, cx),

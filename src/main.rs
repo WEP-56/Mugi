@@ -20,6 +20,7 @@ mod gumi_view;
 mod history;
 mod migration;
 mod motion;
+mod notes;
 mod notifications;
 mod ole;
 mod pages;
@@ -99,6 +100,7 @@ actions!(
         CopyCurrentUrl,
         ToggleSplit,
         OpenArchive,
+        NewNote,
         OpenHistory,
         ClearData,
         OpenFile,
@@ -149,6 +151,7 @@ actions!(
 );
 
 pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("新建网站笔记", "Ctrl Shift M"),
     ("打开命令栏", "Ctrl K"),
     ("下载管理", "Ctrl J"),
     ("浏览器全屏", "F11"),
@@ -197,6 +200,7 @@ pub enum MenuKind {
     BmFolder,
     BmMove,
     Toolbar,
+    Note,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,12 +221,14 @@ pub enum BookmarkOpenTarget {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ResizeDrag {
+    Notes,
     Sidebar,
     Split(crate::split::Handle, bool),
 }
 
 #[derive(Debug, Clone)]
 pub enum Panel {
+    Notes,
     Menu {
         kind: MenuKind,
         point: Point<Pixels>,
@@ -309,6 +315,7 @@ fn space_scroll_and_undo_round_trip() {
 pub struct MugiApp {
     password_clipboard: Option<u32>,
     gumi: gumi_view::Resident,
+    notes: notes::Notes,
     setup: setup::Setup,
     extensions: extensions::Manager,
     activity: activity::Activity,
@@ -490,6 +497,11 @@ impl MugiApp {
             Self::start_idle_timer(cx);
             cx.observe_self(Self::observe_session).detach();
         }
+        let weak = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            weak.update(cx, |a, cx| a.can_close_notes(cx))
+                .unwrap_or(true)
+        });
         cx.on_release(Self::release_session).detach();
         let theme = Theme::for_mode(workspace.theme);
         let focus_handle = cx.focus_handle();
@@ -781,6 +793,7 @@ impl MugiApp {
 
         Self {
             gumi: Default::default(),
+            notes: Default::default(),
             setup: setup::Setup::default(),
             extensions,
             password_clipboard: None,
@@ -1325,6 +1338,7 @@ impl MugiApp {
     }
 
     pub(crate) fn activate_pane(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.notes.split_focus = false;
         self.workspace.activate(id, false);
         cx.notify();
     }
@@ -1452,6 +1466,10 @@ impl MugiApp {
         }
     }
     pub(crate) fn toggle_split_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.notes.split() {
+            self.show_notice(tr("请先收起笔记"), None, cx);
+            return;
+        }
         if self.workspace.layout().current_group().is_some() {
             if let Some(host) = self.active_host() {
                 let _ = host.focus_parent();
@@ -1625,6 +1643,9 @@ impl MugiApp {
         if self.editing.is_some() {
             return;
         }
+        if self.notes.focused(window, cx) {
+            return self.find_note(window, cx);
+        }
         self.panel = Some(Panel::Find);
         self.find_input
             .update(cx, |input, cx| input.focus(window, cx));
@@ -1655,7 +1676,10 @@ impl MugiApp {
         }
     }
 
-    fn on_close_active(&mut self, _: &CloseActiveTab, _w: &mut Window, cx: &mut Context<Self>) {
+    fn on_close_active(&mut self, _: &CloseActiveTab, w: &mut Window, cx: &mut Context<Self>) {
+        if self.panel.is_none() && self.notes.focused(w, cx) {
+            return self.close_note(w, cx);
+        }
         if self.panel.is_none() && self.editing.is_none() {
             if let Some(id) = self.workspace.active_tab().map(|t| t.id.clone()) {
                 self.close_tab(&id, false, cx);
@@ -1776,6 +1800,10 @@ impl MugiApp {
     fn on_mouse_move(&mut self, ev: &MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let m = self.metrics();
         match self.resizing {
+            Some(ResizeDrag::Notes) => {
+                self.notes.width = Some(m.width - f32::from(ev.position.x) - m.edge);
+                cx.notify();
+            }
             Some(ResizeDrag::Sidebar) => {
                 let next_w = m.clamp_sidebar_width(f32::from(ev.position.x) + 2.0);
                 self.saved_sidebar_width = Some(next_w);
@@ -1907,11 +1935,13 @@ impl Render for MugiApp {
             layout.space = self.workspace.current.clone();
             layout.scale = window.scale_factor();
             layout.rows.clear();
+            layout.note_drop = self.notes_enabled() && self.workspace.preferences.notes.drop_files;
             layout.blocked =
                 self.panel.is_some() || self.editing.is_some() || self.activity.fullscreen.active();
             layout.favorites_full = self.workspace.favorites.len() >= 8;
             layout.compact = self.metrics().narrow && !self.peek;
         }
+        self.reconcile_notes(cx);
         self.sync_fullscreen(window, cx);
         self.prepare_pages();
         self.last_viewport = window.viewport_size();
@@ -1941,6 +1971,11 @@ impl Render for MugiApp {
             None
         };
         let sidebar_el = self.render_sidebar(&theme, &m, window, cx);
+        let note_view = if full {
+            None
+        } else {
+            self.note_view(&theme, &m, cx)
+        };
         let overlays = self.render_overlays(&theme, &m, window, cx);
 
         div()
@@ -1986,15 +2021,19 @@ impl Render for MugiApp {
             .on_action(cx.listener(Self::on_close_active))
             .on_action(cx.listener(Self::on_copy_current))
             .on_action(cx.listener(Self::on_toggle_split))
+            .on_action(cx.listener(|a, _: &NewNote, w, cx| a.new_note(w, cx)))
             .on_action(cx.listener(Self::on_open_archive))
             .on_action(cx.listener(|a, _: &OpenHistory, w, cx| a.open_history(w, cx)))
             .on_action(cx.listener(|a, _: &ClearData, w, cx| a.open_clear_data(w, cx)))
-            .on_action(cx.listener(|a, _: &OpenFile, _, cx| a.open_file(cx)))
-            .on_action(
-                cx.listener(|a, _: &SavePage, _, cx| {
-                    a.page_command(commands::PageCommand::Save, cx)
-                }),
-            )
+            .on_action(cx.listener(|a, _: &OpenFile, w, cx| a.open_file(w, cx)))
+            .on_action(cx.listener(|a, _: &SavePage, w, cx| {
+                if a.notes.focused(w, cx) {
+                    a.notes.flush(cx);
+                    cx.notify();
+                    return;
+                }
+                a.page_command(commands::PageCommand::Save, cx)
+            }))
             .on_action(cx.listener(|a, _: &PrintPage, _, cx| {
                 a.page_command(commands::PageCommand::Print, cx)
             }))
@@ -2079,6 +2118,7 @@ impl Render for MugiApp {
                 )
             })
             .child(pages_area)
+            .children(note_view)
             .when_some(corner_captions, |d, el| d.child(el))
             .when(drawer, |d| {
                 d.child(
@@ -2178,6 +2218,7 @@ fn main() {
                 KeyBinding::new("f11", BrowserFullscreen, None),
                 KeyBinding::new("ctrl-h", OpenHistory, None),
                 KeyBinding::new("ctrl-shift-h", OpenArchive, None),
+                KeyBinding::new("ctrl-shift-m", NewNote, None),
                 KeyBinding::new("ctrl-shift-delete", ClearData, None),
                 KeyBinding::new("f2", RenameActive, None),
                 KeyBinding::new("ctrl-r", ReloadActive, None),

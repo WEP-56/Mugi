@@ -15,6 +15,7 @@ use windows::{
     core::HSTRING,
 };
 use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+pub mod notebook;
 const PROG: &str = "Mugi.BrowserURL";
 pub const OTHER_COPY: &str = "Mugi（其他位置）";
 
@@ -116,12 +117,26 @@ fn web_url(s: &str) -> Option<String> {
 // A single writer per data directory. Route external URLs to an ordinary window.
 pub fn launches() -> Result<Option<async_channel::Receiver<String>>> {
     let mut hash = DefaultHasher::new();
-    crate::storage::root()?.hash(&mut hash);
+    let root = crate::storage::root()?;
+    // Explorer and command-line invocations may spell the portable path differently.
+    if std::env::current_exe()?
+        .with_file_name("Mugi.portable")
+        .is_file()
+    {
+        root.as_os_str().to_ascii_lowercase().hash(&mut hash);
+    } else {
+        root.hash(&mut hash);
+    }
     let name = format!(r"\\.\pipe\Mugi-{:x}", hash.finish());
-    let url = std::env::args_os()
-        .nth(1)
-        .and_then(|s| web_url(s.to_str()?))
-        .unwrap_or_default();
+    let mut args = std::env::args_os().skip(1);
+    let url = match args.next().as_deref().and_then(|s| s.to_str()) {
+        Some("--note") => args
+            .next()
+            .and_then(|s| notebook::launch(std::path::Path::new(&s))),
+        Some(s) => web_url(s).or_else(|| notebook::launch(std::path::Path::new(s))),
+        None => None,
+    }
+    .unwrap_or_default();
     let handle = unsafe {
         CreateNamedPipeW(
             &HSTRING::from(&name),
@@ -163,7 +178,7 @@ pub fn launches() -> Result<Option<async_channel::Receiver<String>>> {
                 let _ = DisconnectNamedPipe(h);
             }
             if s.len() <= 65536
-                && (s.is_empty() || web_url(&s).is_some())
+                && (s.is_empty() || web_url(&s).is_some() || notebook::valid_launch(&s))
                 && tx.send_blocking(s).is_err()
             {
                 break;

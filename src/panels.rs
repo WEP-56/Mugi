@@ -75,6 +75,9 @@ fn render_menu_icon(icon: &MenuIcon, color: gpui::Hsla) -> AnyElement {
     }
 }
 
+// Keep browser panels above Quiet's floating editor controls (design/layer.rs).
+const SHELL_PANEL: usize = 31;
+
 impl MugiApp {
     fn render_find_panel(
         &self,
@@ -122,14 +125,14 @@ impl MugiApp {
 
         if let Some(panel) = self.panel.clone() {
             let backdrop = match &panel {
-                Panel::Menu { .. } | Panel::Archive | Panel::Activity(_) => {
+                Panel::Menu { .. } | Panel::Notes | Panel::Archive | Panel::Activity(_) => {
                     gpui::hsla(0.0, 0.0, 0.0, 0.0)
                 }
                 _ => theme.backdrop,
             };
             let is_menu = matches!(panel, Panel::Menu { .. } | Panel::Activity(_));
             let is_command = matches!(panel, Panel::Command { .. });
-            let is_archive = matches!(panel, Panel::Archive);
+            let is_archive = matches!(panel, Panel::Archive | Panel::Notes);
 
             let content: AnyElement = match panel {
                 Panel::Menu { kind, point, id } => {
@@ -145,6 +148,7 @@ impl MugiApp {
                 Panel::Extension => self.extension_popup(theme, window, cx),
                 Panel::Settings => self.settings_popup(theme, window, cx),
                 Panel::Find => self.render_find_panel(theme, m, cx),
+                Panel::Notes => self.notes_panel(theme, m, cx),
                 Panel::Archive => self.render_archive_panel(theme, m, cx),
                 Panel::History => self.history_panel(theme, m, cx),
                 Panel::SiteInfo(info) => self.site_info_panel(info, theme, m, cx),
@@ -233,7 +237,11 @@ impl MugiApp {
                     .child(content);
             }
 
-            layers.push(deferred(layer).with_priority(1).into_any_element());
+            layers.push(
+                deferred(layer)
+                    .with_priority(SHELL_PANEL)
+                    .into_any_element(),
+            );
         }
 
         if let Some(notice) = self.notice.clone() {
@@ -287,7 +295,11 @@ impl MugiApp {
                             )
                         }),
                 );
-            layers.push(deferred(toast).with_priority(2).into_any_element());
+            layers.push(
+                deferred(toast)
+                    .with_priority(SHELL_PANEL + 1)
+                    .into_any_element(),
+            );
         }
 
         layers
@@ -659,6 +671,32 @@ impl MugiApp {
         };
 
         match kind {
+            MenuKind::Note => {
+                let Some(path) = target_id.map(std::path::PathBuf::from) else {
+                    return Vec::new();
+                };
+                if !cx.global::<crate::notes::Library>().has(&path) {
+                    return Vec::new();
+                }
+                let export = path.clone();
+                let save_as = path.clone();
+                let delete = path.clone();
+                vec![
+                    MenuAction::ui(
+                        "icons/ui/download.svg",
+                        tr("导出笔记…"),
+                        move |a, w, cx| a.export_note(export.clone(), false, w, cx),
+                    ),
+                    MenuAction::ui("icons/ui/copy.svg", tr("另存为…"), move |a, w, cx| {
+                        a.export_note(save_as.clone(), true, w, cx)
+                    }),
+                    MenuAction::ui(
+                        "icons/ui/trash.svg",
+                        tr("删除笔记"),
+                        move |a, _w, cx| a.delete_note(delete.clone(), cx),
+                    ),
+                ]
+            }
             MenuKind::Split | MenuKind::Swap | MenuKind::Divider(_) => {
                 self.split_actions(kind, point)
             }
@@ -776,7 +814,11 @@ impl MugiApp {
                     items.push(MenuAction::ui(
                         "icons/ui/x.svg",
                         tr("关闭窗口"),
-                        |_this, w, _cx| w.remove_window(),
+                        |this, w, cx| {
+                            if this.can_close_notes(cx) {
+                                w.remove_window();
+                            }
+                        },
                     ));
                 }
                 items

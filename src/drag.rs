@@ -56,6 +56,7 @@ pub struct Layout {
     pub scale: f32,
     pub rows: Vec<(Bounds<Pixels>, Zone)>,
     pub blocked: bool,
+    pub note_drop: bool,
     pub favorites_full: bool,
     pub compact: bool,
 }
@@ -336,7 +337,7 @@ impl MugiApp {
             .as_ref()
             .is_none_or(|item| self.accepts(item, &Zone::SplitButton(active.id.clone())))
     }
-    pub fn init_drop(window: &Window, cx: &mut Context<Self>) -> DragState {
+    pub fn init_drop(window: &mut Window, cx: &mut Context<Self>) -> DragState {
         let drag = DragState::default();
         let (tx, rx) = async_channel::unbounded();
         if let Ok(hwnd) = crate::hwnd(window) {
@@ -344,17 +345,17 @@ impl MugiApp {
                 tracing::warn!(%error,"URL drop unavailable");
             }
         }
-        cx.spawn(async move |weak, cx| {
+        cx.spawn_in(window, async move |weak, cx| {
             while let Ok(event) = rx.recv().await {
                 if weak
-                    .update(cx, |this, cx| match event {
+                    .update_in(cx, |this, w, cx| match event {
                         External::File(space, url)
                             if space == this.workspace.current
                                 && this.panel.is_none()
                                 && !this.in_setup() =>
                         {
                             this.drag.clear();
-                            this.go(&url, CommandMode::New, None, None, cx);
+                            this.open_local(&url, true, w, cx);
                         }
                         External::Over(space, pos) if space == this.workspace.current => {
                             this.track_drag(pos, None, cx);
@@ -718,6 +719,14 @@ impl MugiApp {
         landing: Landing,
         cx: &mut Context<Self>,
     ) {
+        if self.notes.split()
+            && matches!(
+                landing.zone,
+                Zone::Split(_) | Zone::SplitButton(_) | Zone::Pane(..) | Zone::Member(_)
+            )
+        {
+            return;
+        }
         let id = item.map(|i| i.id.as_str()).unwrap_or("");
         let tab = self.workspace.tabs.get(id);
         let bookmark = (!id.is_empty() && tab.is_none())

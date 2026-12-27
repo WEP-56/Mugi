@@ -1,0 +1,88 @@
+[package]
+name="quiet_editor"
+version="0.2.16"
+edition="2024"
+license="MIT"
+publish=false
+[features]
+embed-xiaolai=[]
+devtools=[]
+hotpatch=[]
+webgl=[]
+[dependencies]
+accesskit = "0.24"
+# Mermaid drawn by pele-rs only natively (below): the web client fetches crates/web-parts for it.
+fdl_core = { path = "crates/core", default-features = false }
+anyhow = "1.0.104"
+async-lock = "3.4"
+dirs = "7.0.0"
+gpui = "=0.3.0"
+# GPUI Kit's base (longbridge/gpui-component v1.0.0's gpui-base, Apache-2.0): Base UI's primitives for
+# GPUI, unstyled, under Quiet's shadcn styles; pinned, and only `crate::design` (`design::kit`) names it
+# (tools/dsm: kit_outside_design). Not its styled façade gpui-component: that one paints the window's
+# root in its own theme and draws its own window frame on Linux, where Quiet draws Quiet's.
+# gpui-base builds `TextInputConfiguration` field by field: vendor patch 0065 keeps that struct upstream's.
+gpui-base = { version = "=1.0.0", default-features = false, features = ["gpui-pre"] }
+quick-xml = "0.37"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+unicode-segmentation = "1.13.3"
+uuid = { version = "1.28.0", features = ["v4"] }
+image = { version = "0.25", default-features = false, features = ["png", "tiff", "webp"] }
+raw-window-handle = "0.6"
+rustc-hash = "2.1"
+web-time = { version = "1", features = ["serde"] }
+regex = "1"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+base64 = "0.22"
+# the board's 复制为 PNG rasterizes its SVG (the same resvg GPUI draws SVGs with)
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts"] }
+# the board's Xiaolai font is stored deflated (src/board/fonts.rs)
+miniz_oxide = "0.9"
+# 设置's font lists read what each installed family is (src/font_classes.rs)
+ttf-parser = "0.25"
+minisign-verify = "0.3.0"
+# 设置 › 同步 › 端到端加密's QR code for a phone to scan (src/cloud/ui/e2ee.rs): the bare encoder, no image crates
+qrcode = { version = "0.14", default-features = false }
+sha2 = "0.10.9"
+log = "0.4"
+sys-locale = "0.3.2"
+jpeg-decoder = { version = "0.3", default-features = false }
+png = "0.18"
+icu_plurals = "2.4.0"
+icu_locale_core = "2.4.0"
+# 画板's CPU renderer above a scene size (src/board/render_vello.rs), on every
+# platform; its frames are shown with GPUI's `Window::paint_pixels`.
+vello_cpu = { version = "=0.3.0", default-features = false, features = ["std", "u8_pipeline", "multithreading"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+# Reading PDFs (src/editor/pdf), in a process of their own: this binary, started as the reader.
+quiet_pdf = { path = "crates/pdf" }
+ureq = { version = "=3.5.2", default-features = false }
+url = "2.5.8"
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# Equations (src/editor/math.rs) and Mermaid (src/mermaid.rs, fdl_core::diagram): the web
+# client fetches each as a module of its own the first time a page has one (crates/web-parts).
+katex-rs = { version = "0.4.1", default-features = false }
+fdl_core = { path = "crates/core", features = ["mermaid"] }
+# Cloud sync watches synced folders.
+notify = { version = "=8.2.1", default-features = false, features = ["macos_fsevent"] }
+
+[target.'cfg(not(any(target_family = "wasm", target_os = "android")))'.dependencies]
+gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-registry = "0.5"
+# PDF and printing (printing.rs): WebView2, on the same `windows` as GPUI.
+webview2-com = "0.38"
+# Files opened while Quiet runs go to the running copy through a named pipe (single_instance.rs).
+windows = { version = "0.61", features = ["Data_Xml_Dom", "Networking_Connectivity", "UI_Notifications", "Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+[lints.rust]
+unexpected_cfgs="allow"
+
+[workspace]
+members=['crates/core','crates/pdf']
+exclude=['vendor']
+[workspace.lints.rust]
+unexpected_cfgs='allow'

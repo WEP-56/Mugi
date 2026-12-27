@@ -101,6 +101,14 @@ Mugi 会保留原来的标签，另开一组三栏分屏，用同一个问题打
 | 命令栏 | `Ctrl` + `K` 搜索当前空间的标签、收藏和历史。 |
 | 迁移 | `Ctrl` + `,` 打开设置，预览并导入书签和历史。 |
 
+## 笔记
+
+点归档旁的笔记按钮打开文档列表。浏览单个网站时按 `Ctrl + Shift + M` 新建并排笔记，选中网页文字后点「引用」。同一主域名下的标签共享笔记标记。也可独立打开整页笔记。普通空间共用本地文件，无痕窗口不显示笔记。
+
+在「设置 → 记事本」中可以关闭这项实验性功能、按扩展名选择编辑或阅读模式，也能注册 Windows「用 Mugi 打开」。拖入 .md、.markdown、.mdown 或 .mdx 文件即可原地编辑。Quiet 富文本 XML 保留在笔记库内。
+
+感谢 [s1dashu 的 Quiet](https://github.com/s1dashu/quiet-md)。Mugi 笔记移植了 Quiet 的原生编辑器、阅读视图与文档引擎。[MIT 许可证](docs/LICENSE-Quiet.txt) · [第三方声明](docs/Quiet-NOTICES.txt)
+
 ## 构建　`BUILD`
 
 Windows x64 · Rustup · MSVC C++ 工具链 · Windows SDK · WebView2 Runtime
