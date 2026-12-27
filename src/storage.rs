@@ -352,7 +352,25 @@ mod tests {
     }
 
     #[test]
-    fn appearance_follows_app_with_space_specific_exceptions() -> Result<()> {
+    fn appearance_migrates_legacy_preferences() -> Result<()> {
+        use crate::workspace::{Preferences, WebColorMode};
+        for (old, mode) in [
+            (true, WebColorMode::Native),
+            (false, WebColorMode::ForceDark),
+        ] {
+            let mut raw = serde_json::to_value(Preferences::default())?;
+            raw.as_object_mut().unwrap().remove("web_color_mode");
+            raw["native_colors_only"] = old.into();
+            let prefs: Preferences = serde_json::from_value(raw)?;
+            assert_eq!(prefs.web_color_mode, mode);
+            let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs)?)?;
+            assert_eq!(saved.web_color_mode, mode);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn appearance_with_space_specific_exceptions() -> Result<()> {
         let root = std::env::temp_dir().join(format!(
             "mugi-colors-{}-{}",
             std::process::id(),
@@ -363,18 +381,34 @@ mod tests {
         let url = "https://EXAMPLE.org/article";
         assert!(w.web_colors(&w, url).adaptive);
         w.dark_exceptions.insert("example.org".into());
-        assert!(w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
+        assert!(
+            w.web_colors(&w, url).scheme == Some(ThemeMode::Dark)
+                && !w.web_colors(&w, url).adaptive
+        );
         assert!(w.web_colors(&w, "https://sub.example.org").adaptive);
         w.create_space("B".into(), SpaceIcon::Box);
         store.save(&w)?;
         let (_, mut w) = Store::open(root.clone())?;
         assert!(w.web_colors(&w, url).adaptive);
         assert!(!w.web_colors(&w.data[&first], url).adaptive);
-        w.preferences.native_colors_only = true;
-        assert!(w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
-        w.preferences.native_colors_only = false;
+        use crate::workspace::WebColorMode;
+        w.preferences.web_color_mode = WebColorMode::Native;
+        assert_eq!(w.web_colors(&w, url).scheme, None);
+        assert!(!w.web_colors(&w, url).adaptive);
+        w.preferences.web_color_mode = WebColorMode::Follow;
+        assert!(
+            w.web_colors(&w, url).scheme == Some(ThemeMode::Dark)
+                && !w.web_colors(&w, url).adaptive
+        );
         w.theme = ThemeMode::Light;
-        assert!(!w.web_colors(&w, url).dark && !w.web_colors(&w, url).adaptive);
+        w.preferences.web_color_mode = WebColorMode::ForceDark;
+        assert_eq!(w.web_colors(&w, url).scheme, Some(ThemeMode::Dark));
+        assert!(w.web_colors(&w, url).adaptive);
+        w.preferences.web_color_mode = WebColorMode::Follow;
+        assert!(
+            w.web_colors(&w, url).scheme == Some(ThemeMode::Light)
+                && !w.web_colors(&w, url).adaptive
+        );
         fs::remove_dir_all(root)?;
         Ok(())
     }

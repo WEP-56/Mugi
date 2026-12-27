@@ -1,9 +1,9 @@
 use super::*;
-use crate::extensions::{CATALOG, Operation};
+use crate::extensions::{CATALOG, Operation, OtherAction};
 impl MugiApp {
     pub(super) fn extension_settings(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let mut body = column().child(note(
-            "所有空间共用安装、开关、翻译设置、自定义规则和脚本。更改后请刷新网页。",
+            "以下内置扩展在所有空间共用安装、开关、翻译设置、自定义规则和脚本。更改后请刷新网页。",
             t,
         ));
         if let Some(error) = &self.extensions.error {
@@ -125,6 +125,74 @@ impl MugiApp {
                     );
                 }
             }
+        }
+        let other = &self.extensions.others;
+        let current = other.space == self.workspace.current;
+        let mut header = line("其他已安装扩展");
+        if current && other.busy {
+            header = header.child(note("正在处理…", t));
+        } else {
+            header = header.child(button("刷新", false, t, cx, |a, w, cx| {
+                a.other_extensions(crate::extensions::OtherAction::Refresh, w, cx)
+            }));
+        }
+        body = body
+            .child(header.border_t_1().border_color(t.hover).pt(px(12.)))
+            .child(note(
+                "仅管理当前空间的 WebView2 扩展。更改后请刷新已打开的网页。",
+                t,
+            ));
+        if !current {
+            return body.child(note("空间已切换，请刷新列表。", t));
+        }
+        if other.busy {
+            return body;
+        }
+        if let Some(error) = &other.error {
+            return body.child(note(error, t));
+        }
+        if other.rows.is_empty() {
+            return body.child(note("当前空间没有其他扩展。", t));
+        }
+        for (i, ext) in other.rows.iter().enumerate() {
+            let key = ext.id.clone();
+            let enabled = ext.enabled;
+            let mut actions = row().id(("other-extension", i)).gap(px(6.)).child(
+                column()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(3.))
+                    .child(div().truncate().child(ext.name.clone()))
+                    .child(note(
+                        format!("{} · {}", if enabled { "已启用" } else { "已禁用" }, ext.id),
+                        t,
+                    )),
+            );
+            if other.confirm.as_ref() == Some(&key) {
+                actions = actions
+                    .child(button("取消", false, t, cx, |a, _, _| {
+                        a.extensions.others.confirm = None
+                    }))
+                    .child(button("确认卸载", true, t, cx, move |a, w, cx| {
+                        a.other_extensions(OtherAction::Remove(key.clone()), w, cx)
+                    }));
+            } else {
+                let toggle = key.clone();
+                actions = actions
+                    .child(button(
+                        if enabled { "禁用" } else { "启用" },
+                        false,
+                        t,
+                        cx,
+                        move |a, w, cx| {
+                            a.other_extensions(OtherAction::Enable(toggle.clone(), !enabled), w, cx)
+                        },
+                    ))
+                    .child(button("卸载", false, t, cx, move |a, _, _| {
+                        a.extensions.others.confirm = Some(key.clone())
+                    }));
+            }
+            body = body.child(actions);
         }
         body
     }

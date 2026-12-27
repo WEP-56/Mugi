@@ -31,7 +31,7 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub struct Colors {
-    pub dark: bool,
+    pub scheme: Option<crate::theme::ThemeMode>,
     pub adaptive: bool,
 }
 
@@ -40,10 +40,11 @@ impl Colors {
         // PreferredColorScheme is shared by a profile. Only the auto-dark override
         // is scoped to a single page, so two panes can have different exceptions.
         unsafe {
-            let scheme = if self.dark {
-                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK
-            } else {
-                COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT
+            use crate::theme::ThemeMode;
+            let scheme = match self.scheme {
+                None => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_AUTO,
+                Some(ThemeMode::Dark) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_DARK,
+                Some(ThemeMode::Light) => COREWEBVIEW2_PREFERRED_COLOR_SCHEME_LIGHT,
             };
             if let Ok(profile) = view.cast::<ICoreWebView2_13>().and_then(|v| v.Profile()) {
                 let _ = profile.SetPreferredColorScheme(scheme);
@@ -60,7 +61,7 @@ impl Colors {
             let params = if self.adaptive {
                 w!(r#"{"enabled":true}"#)
             } else {
-                w!(r#"{"enabled":false}"#)
+                w!("{}")
             };
             let _ = view.CallDevToolsProtocolMethod(
                 w!("Emulation.setAutoDarkModeOverride"),
@@ -112,6 +113,8 @@ pub struct Entry {
 }
 
 pub enum Event {
+    Toast(Box<crate::notifications::Toast>),
+    ToastClicked(Box<crate::notifications::Toast>),
     Ready,
     Extension(usize, &'static str),
     Dismiss,
@@ -719,6 +722,9 @@ impl WebViewHost {
             // Extension helpers don't own downloads, media, or website history.
             let save_key = SaveKey::default();
             if tab {
+                if !inner.borrow().private {
+                    crate::notifications::observe(&webview, tx.clone());
+                }
                 observe_tab(&webview, tx.clone());
                 observe_activity(&webview, tx.clone(), save_key.clone());
                 let zoom = tx.clone();

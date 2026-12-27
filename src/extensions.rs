@@ -75,8 +75,24 @@ fn save(state: &State) -> Result<()> {
     tmp.persist(dir.join("installed.json"))?;
     Ok(())
 }
+pub enum OtherAction {
+    Refresh,
+    Enable(String, bool),
+    Remove(String),
+}
+
+#[derive(Default)]
+pub struct OtherList {
+    pub space: String,
+    pub rows: Vec<profile::OtherExtension>,
+    pub busy: bool,
+    pub error: Option<String>,
+    pub confirm: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Manager {
+    pub others: OtherList,
     pub state: State,
     pub busy: Option<(&'static str, &'static str)>,
     pub error: Option<String>,
@@ -133,7 +149,78 @@ pub enum Operation {
     Retry,
 }
 
+async fn hidden_host(
+    parent: windows::Win32::Foundation::HWND,
+    space: &str,
+    executor: &gpui::BackgroundExecutor,
+) -> Result<WebViewHost> {
+    let host = WebViewHost::new_at(
+        parent,
+        crate::storage::space_dir(&crate::storage::root()?, space)?.join("webview"),
+        "about:blank",
+    )?;
+    host.set_visible(false)?;
+    let timer = executor.timer(std::time::Duration::from_secs(16));
+    futures_lite::future::or(profile::wait_ready(host.subscribe()), async {
+        timer.await;
+        anyhow::bail!("网页引擎启动超时")
+    })
+    .await?;
+    Ok(host)
+}
+
 impl MugiApp {
+    pub fn other_extensions(&mut self, action: OtherAction, w: &Window, cx: &mut Context<Self>) {
+        let space = self.workspace.current.clone();
+        let other = &mut self.extensions.others;
+        if other.busy && other.space == space {
+            return;
+        }
+        if !matches!(action, OtherAction::Refresh) && other.space != space {
+            return;
+        }
+        *other = OtherList {
+            space: space.clone(),
+            busy: true,
+            ..Default::default()
+        };
+        cx.notify();
+        let parent = crate::hwnd(w);
+        let lock = self.extensions.lock.clone();
+        cx.spawn(async move |weak, cx| {
+            let _guard = lock.lock().await;
+            let result = async {
+                let host = weak.update(cx, |app, cx| app.extension_hosts(cx).remove(&space))?;
+                let host = match host {
+                    Some(host) => host,
+                    None => hidden_host(parent?, &space, cx.background_executor()).await?,
+                };
+                let timer = cx
+                    .background_executor()
+                    .timer(std::time::Duration::from_secs(16));
+                futures_lite::future::or(profile::others(&host, action), async {
+                    timer.await;
+                    anyhow::bail!("扩展操作超时，请刷新列表")
+                })
+                .await
+            }
+            .await;
+            let _ = weak.update(cx, |app, cx| {
+                let other = &mut app.extensions.others;
+                if other.space != space {
+                    return;
+                }
+                other.busy = false;
+                match result {
+                    Ok(rows) => other.rows = rows,
+                    Err(e) => other.error = Some(format!("{e:#}")),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn extension_hosts(&self, cx: &gpui::App) -> HashMap<String, WebViewHost> {
         let mut hosts = HashMap::new();
         for peer in self.normal_peers(cx) {
@@ -275,21 +362,7 @@ impl MugiApp {
                     (app.workspace.current.clone(), hosts)
                 })?;
                 if !hosts.contains_key(&space) {
-                    let host = WebViewHost::new_at(
-                        parent,
-                        crate::storage::space_dir(&crate::storage::root()?, &space)?
-                            .join("webview"),
-                        "about:blank",
-                    )?;
-                    host.set_visible(false)?;
-                    let timer = cx
-                        .background_executor()
-                        .timer(std::time::Duration::from_secs(16));
-                    futures_lite::future::or(profile::wait_ready(host.subscribe()), async {
-                        timer.await;
-                        anyhow::bail!("网页引擎启动超时")
-                    })
-                    .await?;
+                    let host = hidden_host(parent, &space, cx.background_executor()).await?;
                     hosts.insert(space, host);
                 }
                 save(&state)?;

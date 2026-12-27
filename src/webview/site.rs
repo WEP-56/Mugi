@@ -76,10 +76,11 @@ async fn permissions(view: &ICoreWebView2, target: &str) -> Result<Vec<Permissio
     Ok(selected)
 }
 
-pub async fn reset(
+pub async fn set_permission(
     view: &ICoreWebView2,
     target: &str,
     kind: COREWEBVIEW2_PERMISSION_KIND,
+    state: COREWEBVIEW2_PERMISSION_STATE,
 ) -> Result<()> {
     let (tx, rx) = async_channel::bounded(1);
     let handler = SetPermissionStateCompletedHandler::create(Box::new(move |hr| {
@@ -87,12 +88,7 @@ pub async fn reset(
         Ok(())
     }));
     unsafe {
-        profile(view)?.SetPermissionState(
-            kind,
-            &HSTRING::from(target),
-            COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
-            &handler,
-        )?;
+        profile(view)?.SetPermissionState(kind, &HSTRING::from(target), state, &handler)?;
     }
     rx.recv().await??;
     Ok(())

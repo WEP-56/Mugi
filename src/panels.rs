@@ -16,6 +16,7 @@ type MenuCallback = Rc<dyn Fn(&mut MugiApp, &mut Window, &mut Context<MugiApp>)>
 
 #[derive(Clone)]
 enum MenuIcon {
+    Provider(crate::search::Provider),
     Ui(&'static str),
     Site(SiteIcon),
     Image(std::sync::Arc<gpui::Image>),
@@ -65,6 +66,7 @@ impl MenuAction {
 
 fn render_menu_icon(icon: &MenuIcon, color: gpui::Hsla) -> AnyElement {
     match icon {
+        MenuIcon::Provider(item) => item.logo(color),
         MenuIcon::Ui(path) => ui_icon(path, 16.0, color).into_any_element(),
         MenuIcon::Image(image) => gpui::img(image.clone()).size(px(16.)).into_any_element(),
         MenuIcon::Site(site) => site_mark(*site, 16.0, color).into_any_element(),
@@ -1309,13 +1311,35 @@ impl MugiApp {
                     let mut items = vec![copy_act, bm_act, pin_act];
                     if web {
                         items.push(info);
+                        let target = url.clone();
+                        let title = tab_title.clone();
+                        items.push(MenuAction::ui(
+                            "icons/ui/arrow-up-right.svg",
+                            "创建桌面快捷方式",
+                            move |a, _, cx| {
+                                let icon = a.workspace.icons.get(&target);
+                                let msg = match crate::desktop::shortcut(
+                                    &title,
+                                    &target,
+                                    icon.as_ref().map(|i| i.bytes.as_slice()),
+                                ) {
+                                    Ok(()) => "已创建桌面快捷方式",
+                                    Err(e) => {
+                                        tracing::warn!(%e,"shortcut failed");
+                                        "无法创建桌面快捷方式"
+                                    }
+                                };
+                                a.show_notice(msg, None, cx);
+                            },
+                        ));
                         items.push(MenuAction::ui(
                             "icons/ui/external-link.svg",
                             "在外部浏览器中打开",
                             move |_this, _w, cx| cx.open_url(&url_ext),
                         ));
                     }
-                    if !self.workspace.preferences.native_colors_only
+                    if self.workspace.preferences.web_color_mode
+                        == crate::workspace::WebColorMode::ForceDark
                         && let Some(host) = crate::sites::web_host(&url)
                     {
                         let enabled = !self.workspace.dark_exceptions.contains(&host);
@@ -1323,7 +1347,7 @@ impl MugiApp {
                             3,
                             MenuAction::ui(
                                 "icons/ui/moon.svg",
-                                "本站自适应深色",
+                                "本站自动调暗",
                                 move |a, _, _| {
                                     if enabled {
                                         a.workspace.dark_exceptions.insert(host.clone());
@@ -1486,6 +1510,39 @@ impl MugiApp {
         }
     }
 
+    fn provider_icon(&self, item: &crate::search::Choice) -> MenuIcon {
+        match item {
+            crate::search::Choice::Builtin(p) => MenuIcon::Provider(*p),
+            crate::search::Choice::Site(s) => self.site_menu_icon(&s.template),
+        }
+    }
+
+    pub(crate) fn select_provider(
+        &mut self,
+        item: Option<crate::search::Choice>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ai = item.as_ref().map(|v| v.ai());
+        self.provider = item;
+        self.command_index = 0;
+        self.command_scroll.scroll_to_item(0);
+        self.command_input.update(cx, |input, cx| {
+            input.set_placeholder(
+                match ai {
+                    Some(false) => "输入搜索内容",
+                    Some(_) => "输入问题",
+                    None => "搜索或输入网址",
+                },
+                cx,
+            );
+            input.set_value(text.to_string(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     fn build_command_results(
         &self,
         mode: CommandMode,
@@ -1495,6 +1552,61 @@ impl MugiApp {
         let query = query_raw.trim().to_lowercase();
         let mut results: Vec<(MenuIcon, String, Option<String>, MenuCallback)> = Vec::new();
         let folder_owned = folder.map(ToString::to_string);
+
+        use crate::search::{self, Input};
+        if let Some(input) = search::parse(
+            query_raw,
+            self.provider.as_ref(),
+            &self.workspace.preferences,
+        ) {
+            match input {
+                Input::Pick(items) => {
+                    for item in items {
+                        let folder = folder_owned.clone();
+                        let label = if item.all() {
+                            search::trio_names(&self.workspace.preferences)
+                        } else {
+                            item.name().to_owned()
+                        };
+                        results.push((
+                            self.provider_icon(&item),
+                            label,
+                            Some(format!("@{}    Tab", item.key())),
+                            Rc::new(move |app, w, cx| {
+                                app.panel = Some(Panel::Command {
+                                    mode,
+                                    folder: folder.clone(),
+                                });
+                                app.select_provider(Some(item.clone()), "", w, cx);
+                            }),
+                        ));
+                    }
+                }
+                Input::Ready(item, text) if !text.is_empty() => {
+                    let prompt = text.to_owned();
+                    let label = if item.all() {
+                        format!(
+                            "同时提问 · {}",
+                            search::trio_names(&self.workspace.preferences)
+                        )
+                    } else if item.ai() {
+                        format!("向 {} 提问“{}”", item.name(), text)
+                    } else {
+                        format!("用 {} 搜索“{}”", item.name(), text)
+                    };
+                    results.push((
+                        self.provider_icon(&item),
+                        label,
+                        None,
+                        Rc::new(move |app, _, cx| {
+                            app.submit_provider(&item, &prompt, mode, folder_owned.as_deref(), cx);
+                        }),
+                    ));
+                }
+                _ => {}
+            }
+            return results;
+        }
 
         let direct = parse_address(query_raw);
         let mut seen = std::collections::HashSet::new();
@@ -1706,7 +1818,7 @@ impl MugiApp {
                 }
             }
 
-            let search_target = self.workspace.preferences.engine.search(query_raw);
+            let search_target = self.workspace.preferences.search(query_raw);
             let f = folder_owned;
             results.push((
                 MenuIcon::Ui("icons/ui/search.svg"),
@@ -1836,8 +1948,73 @@ impl MugiApp {
             list = list.child(row);
         }
 
+        if matches!(
+            crate::search::parse(
+                &query_raw,
+                self.provider.as_ref(),
+                &self.workspace.preferences
+            ),
+            Some(crate::search::Input::Unavailable)
+        ) {
+            list = list.child(
+                div()
+                    .p(px(12.))
+                    .text_color(muted)
+                    .text_size(px(13.))
+                    .child("指令不可用，请检查拼写或「搜索与提问」设置"),
+            );
+        }
+        let leading = if let Some(item) = &self.provider {
+            div()
+                .flex()
+                .items_center()
+                .flex_none()
+                .rounded_full()
+                .gap(px(6.))
+                .px(px(10.))
+                .h(px(29.))
+                .bg(theme.hover)
+                .child(render_menu_icon(&self.provider_icon(item), ink))
+                .child(
+                    div()
+                        .max_w(px(panel_w * 0.30))
+                        .truncate()
+                        .text_size(px(13.))
+                        .child(item.name().to_owned()),
+                )
+                .into_any_element()
+        } else {
+            ui_icon(lead_icon, 20., muted).into_any_element()
+        };
+
         div()
             .id("command-panel-popup")
+            .capture_key_down(cx.listener(|app, event: &gpui::KeyDownEvent, w, cx| {
+                let key = &event.keystroke;
+                let mods = &key.modifiers;
+                let input = app.command_input.read(cx);
+                if input.is_composing() || mods.control || mods.alt || mods.platform || mods.shift {
+                    return;
+                }
+                let value = input.value();
+                if key.key == "tab" && app.provider.is_none() {
+                    use crate::search::{self, Input};
+                    let (provider, text) =
+                        match search::parse(value, None, &app.workspace.preferences) {
+                            Some(Input::Pick(items)) => (
+                                items[app.command_index.min(items.len() - 1)].clone(),
+                                String::new(),
+                            ),
+                            Some(Input::Ready(item, text)) => (item, text.to_owned()),
+                            _ => return,
+                        };
+                    app.select_provider(Some(provider), &text, w, cx);
+                } else {
+                    return;
+                }
+                cx.stop_propagation();
+                w.prevent_default();
+            }))
             .child(self.overlay_marker(12., theme.surface))
             .w(px(panel_w))
             .p(px(7.0))
@@ -1857,7 +2034,7 @@ impl MugiApp {
                     .flex()
                     .items_center()
                     .gap(px(12.0))
-                    .child(ui_icon(lead_icon, 20.0, muted))
+                    .child(leading)
                     .child(self.command_input.clone())
                     .child(
                         tool_button(

@@ -6,7 +6,10 @@ use crate::{
 };
 use gpui::{AnyElement, Context, FontWeight, FutureExt, MouseButton, Window, div, prelude::*, px};
 use std::time::{Duration, Instant};
-use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_PERMISSION_KIND, ICoreWebView2};
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+    COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DEFAULT, ICoreWebView2,
+};
 
 #[derive(Debug, Clone)]
 pub struct SiteInfo {
@@ -26,6 +29,7 @@ enum Action {
     Read,
     Clear,
     Reset(COREWEBVIEW2_PERMISSION_KIND),
+    AllowNotifications,
 }
 
 impl MugiApp {
@@ -135,8 +139,31 @@ impl MugiApp {
                             "部分数据可能未清除，请重试"
                         }
                     }
+                    Action::AllowNotifications => {
+                        if site::set_permission(
+                            &view,
+                            &origin,
+                            COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS,
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                        )
+                        .await
+                        .is_ok()
+                        {
+                            "已允许 Windows 通知，请刷新网页"
+                        } else {
+                            "当前引擎无法允许通知"
+                        }
+                    }
                     Action::Reset(kind) => {
-                        if site::reset(&view, &origin, kind).await.is_ok() {
+                        if site::set_permission(
+                            &view,
+                            &origin,
+                            kind,
+                            COREWEBVIEW2_PERMISSION_STATE_DEFAULT,
+                        )
+                        .await
+                        .is_ok()
+                        {
                             "已撤销，刷新后可重新询问"
                         } else {
                             "撤销失败，请重试"
@@ -241,6 +268,22 @@ impl MugiApp {
                     }
                 }
                 None => body = body.child(note("当前无法读取网站权限", t)),
+            }
+            if !self.workspace.is_private()
+                && info.origin.starts_with("https://")
+                && info.data.permissions.as_ref().is_some_and(|items| {
+                    !items
+                        .iter()
+                        .any(|p| p.kind == COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS && p.allowed)
+                })
+            {
+                body = body.child(button(
+                    "允许本站发送 Windows 通知",
+                    false,
+                    t,
+                    cx,
+                    |a, _, cx| a.site_action(Action::AllowNotifications, cx),
+                ));
             }
             let counts = [
                 info.data.cookies.map(|n| format!("{n} 个 Cookie")),

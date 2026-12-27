@@ -9,6 +9,7 @@ mod closing;
 mod commands;
 mod components;
 mod corners;
+mod desktop;
 mod drag;
 mod drag_ghost;
 mod extensions;
@@ -17,11 +18,13 @@ mod gumi_view;
 mod history;
 mod migration;
 mod motion;
+mod notifications;
 mod ole;
 mod pages;
 mod panels;
 mod performance;
 mod recovery;
+mod search;
 mod session;
 mod setup;
 mod sidebar;
@@ -310,6 +313,7 @@ pub struct MugiApp {
     drag: drag::DragState,
     live: HashMap<String, browser::Page>,
     startup_errors: std::collections::HashSet<String>,
+    provider: Option<search::Choice>,
     shell_gets: HashMap<String, String>,
     restored: HashMap<String, String>,
     markers: browser::Markers,
@@ -603,7 +607,10 @@ impl MugiApp {
                             let _ = host.focus();
                         }
                     }
-                    InputEvent::Blur => {}
+                    InputEvent::EmptyBackspace if this.provider.is_some() => {
+                        this.select_provider(None, "", window, cx);
+                    }
+                    InputEvent::EmptyBackspace | InputEvent::Blur => {}
                 }
             },
         )
@@ -791,6 +798,7 @@ impl MugiApp {
             live: Default::default(),
             activity: Default::default(),
             startup_errors: Default::default(),
+            provider: None,
             shell_gets: Default::default(),
             markers: Default::default(),
             generation: 0,
@@ -1008,6 +1016,7 @@ impl MugiApp {
         } else {
             String::new()
         };
+        self.provider = None;
         self.command_index = 0;
         self.command_scroll.scroll_to_item(0);
         self.panel = Some(Panel::Command {

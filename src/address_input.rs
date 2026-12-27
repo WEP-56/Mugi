@@ -41,6 +41,7 @@ actions!(
 #[derive(Debug, Clone)]
 pub enum InputEvent {
     Changed(String),
+    EmptyBackspace,
     Submit(String),
     Escape,
     ArrowUp,
@@ -370,6 +371,10 @@ impl TextInput {
     }
 
     fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
+        if self.content.is_empty() && !self.is_composing() {
+            cx.emit(InputEvent::EmptyBackspace);
+            return;
+        }
         if self.selected_range.is_empty() {
             let prev = self.previous_boundary(self.cursor_offset());
             if self.cursor_offset() == prev {

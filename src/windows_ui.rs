@@ -16,9 +16,15 @@ pub(crate) struct Windows {
 impl Global for Windows {}
 
 // Private windows have no settings editor and never join session sync.
-#[derive(Default, Clone, Copy, PartialEq)]
+#[derive(Default, Clone, PartialEq)]
 struct DisplayPrefs {
-    native_colors_only: bool,
+    web_color_mode: crate::workspace::WebColorMode,
+    engine: crate::workspace::Engine,
+    disable_ai: bool,
+    ask_all: bool,
+    ask_targets: Vec<String>,
+    custom_sites: Vec<crate::search::Custom>,
+    custom_default: String,
     hide_media_strip: bool,
     hide_download_strip: bool,
 }
@@ -26,13 +32,27 @@ impl DisplayPrefs {
     fn from_workspace(w: &Workspace) -> Self {
         let p = &w.preferences;
         Self {
-            native_colors_only: p.native_colors_only,
+            web_color_mode: p.web_color_mode,
+            engine: p.engine,
+            disable_ai: p.disable_ai,
+            ask_all: p.ask_all,
+            ask_targets: p.ask_targets.clone(),
+            custom_sites: p.custom_sites.clone(),
+            custom_default: p.custom_default.clone(),
             hide_media_strip: p.hide_media_strip,
             hide_download_strip: p.hide_download_strip,
         }
     }
-    fn apply(self, w: &mut Workspace) {
-        w.preferences.native_colors_only = self.native_colors_only;
+    fn apply(&self, w: &mut Workspace) {
+        w.preferences.web_color_mode = self.web_color_mode;
+        w.preferences.engine = self.engine;
+        w.preferences.disable_ai = self.disable_ai;
+        w.preferences.ask_all = self.ask_all;
+        w.preferences.ask_targets.clone_from(&self.ask_targets);
+        w.preferences.custom_sites.clone_from(&self.custom_sites);
+        w.preferences
+            .custom_default
+            .clone_from(&self.custom_default);
         w.preferences.hide_media_strip = self.hide_media_strip;
         w.preferences.hide_download_strip = self.hide_download_strip;
     }
@@ -351,7 +371,7 @@ impl MugiApp {
         if windows.display == display {
             return;
         }
-        windows.display = display;
+        windows.display = display.clone();
         for (_, view) in windows.private_views.clone() {
             let _ = view.update(cx, |app, cx| {
                 display.apply(&mut app.workspace);

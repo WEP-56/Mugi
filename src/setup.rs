@@ -2,11 +2,12 @@ use super::*;
 use crate::{
     components::{mugi_mark, ui_icon},
     migration::{Preview, Profile},
-    workspace::{ALL_SPACE_ICONS, Engine},
+    workspace::ALL_SPACE_ICONS,
 };
 use gpui::{AnyElement, Div, FontWeight, img, rgb, svg};
 use std::time::Instant;
 mod about;
+mod custom_search;
 mod data;
 mod extensions;
 mod passwords;
@@ -14,6 +15,7 @@ mod performance;
 
 #[derive(Default)]
 pub struct Setup {
+    search_editor: Option<custom_search::Editor>,
     passwords: Option<passwords::PasswordPage>,
     replay: bool,
     step: usize,
@@ -253,6 +255,7 @@ impl MugiApp {
         self.setup.default = system_browser::current();
         self.setup.drawer = None;
         self.setup.tab = 0;
+        self.setup.search_editor = None;
         self.setup.passwords = None;
         self.setup.data.reset();
         self.panel = Some(Panel::Settings);
@@ -616,19 +619,133 @@ impl MugiApp {
                     )),
             )
     }
+    fn ask_settings(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
+        use crate::search::{PROVIDERS, Target, trio_names};
+        let p = &self.workspace.preferences;
+        let mut body = column()
+            .gap(px(6.))
+            .child(note(
+                "输入 @ 选择引擎，按 Tab 确认。输入框为空时按退格取消。",
+                t,
+            ))
+            .child(
+                line("地址栏 AI 提问")
+                    .id("ai-ask")
+                    .h(px(35.))
+                    .cursor_pointer()
+                    .child(crate::components::menu_switch(!p.disable_ai, t))
+                    .on_click(cx.listener(|a, _, _, cx| {
+                        a.workspace.preferences.disable_ai ^= true;
+                        cx.notify();
+                    })),
+            );
+        if p.disable_ai {
+            return body;
+        }
+        body = body
+            .child(note(
+                "问题会写入网址，可能保留在历史记录中。部分网站需要登录或确认发送。",
+                t,
+            ))
+            .child(
+                line("@all 三屏提问")
+                    .id("ai-all")
+                    .h(px(35.))
+                    .cursor_pointer()
+                    .child(crate::components::menu_switch(p.ask_all, t))
+                    .on_click(cx.listener(|a, _, _, cx| {
+                        a.workspace.preferences.ask_all ^= true;
+                        cx.notify();
+                    })),
+            );
+        if !p.ask_all {
+            return body;
+        }
+        let mut choices = row().flex_wrap().gap(px(6.));
+        for &item in PROVIDERS
+            .iter()
+            .filter(|i| matches!(i.target, Target::Chat(..)))
+        {
+            let index = p.ask_targets.iter().position(|k| k == item.key);
+            let color = if index.is_some() { t.frame } else { t.ink };
+            let selected = index.is_some();
+            choices = choices.child(
+                row()
+                    .id(item.key)
+                    .h(px(32.))
+                    .rounded(px(9.))
+                    .px(px(10.))
+                    .bg(if selected { t.ink } else { t.hover })
+                    .text_color(color)
+                    .cursor_pointer()
+                    .child(item.logo(color))
+                    .child(item.name)
+                    .when_some(index, |row, i| {
+                        row.child(
+                            div()
+                                .text_size(px(12.))
+                                .child(["左", "中", "右"].get(i).copied().unwrap_or("×")),
+                        )
+                    })
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        let keys = &mut app.workspace.preferences.ask_targets;
+                        if keys.iter().any(|k| k == item.key) {
+                            keys.retain(|k| k != item.key);
+                        } else if keys.len() < 3 {
+                            keys.push(item.key.into());
+                        } else {
+                            app.show_notice("请先取消一个已选助手", None, cx);
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        let names = trio_names(p);
+        body.child(note("按从左到右的顺序选择三家助手，点击已选项可取消。", t))
+            .child(choices)
+            .child(
+                row()
+                    .child(div().flex_1().child(note(
+                        if names.is_empty() {
+                            format!("已选 {}/3，选满后可使用 @all", p.ask_targets.len())
+                        } else {
+                            names
+                        },
+                        t,
+                    )))
+                    .child(button("清空选择", false, t, cx, |app, _, _| {
+                        app.workspace.preferences.ask_targets.clear()
+                    })),
+            )
+    }
+
     fn preferences(&self, t: &Theme, cx: &mut Context<Self>) -> Div {
         let p = &self.workspace.preferences;
         let dark = t.mode == ThemeMode::Dark;
         let side = self.workspace.toolbar_mode == ToolbarMode::Sidebar;
-        let mut engines = line("地址栏搜索");
-        for engine in [Engine::Google, Engine::Bing, Engine::DuckDuckGo] {
-            engines = engines.child(button(
-                format!("{engine:?}"),
-                p.engine == engine,
-                t,
-                cx,
-                move |a, _, _| a.workspace.preferences.engine = engine,
-            ))
+        let mut engines = line("搜索与提问").flex_wrap();
+        for &item in crate::search::PROVIDERS {
+            let crate::search::Target::Search(engine) = item.target else {
+                continue;
+            };
+            let selected = p.default_site().is_none() && p.engine == engine;
+            engines = engines.child(
+                row()
+                    .id(item.key)
+                    .h(px(34.))
+                    .px(px(9.))
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .bg(if selected { t.ink } else { t.hover })
+                    .text_color(if selected { t.frame } else { t.ink })
+                    .child(item.logo(if selected { t.frame } else { t.ink }))
+                    .child(item.name)
+                    .on_click(cx.listener(move |a, _, _, cx| {
+                        a.workspace.preferences.engine = engine;
+                        a.workspace.preferences.custom_default.clear();
+                        cx.notify();
+                    })),
+            );
         }
         column()
             .child(
@@ -660,6 +777,10 @@ impl MugiApp {
                     })),
             )
             .child(engines)
+            .when(!self.in_setup(), |d| {
+                d.child(self.custom_search(t, cx))
+                    .child(self.ask_settings(t, cx))
+            })
             .child(
                 line("启动时")
                     .child(button(
@@ -918,6 +1039,9 @@ impl MugiApp {
                         if i == 1 {
                             a.scan_sources(cx);
                         }
+                        if i == 5 {
+                            a.other_extensions(crate::extensions::OtherAction::Refresh, w, cx);
+                        }
                         a.setup.tab = i;
                         a.setup.data.reset();
                         if i == 3 {
@@ -930,25 +1054,30 @@ impl MugiApp {
         let content = match self.setup.tab {
             0 => self
                 .preferences(t, cx)
-                .child(
-                    row()
-                        .id("adaptive-web-colors")
-                        .cursor_pointer()
-                        .h(px(35.))
-                        .child(ui_icon("icons/ui/moon.svg", 17., t.ink))
-                        .child(div().flex_1().child("自适应深色模式"))
-                        .child(crate::components::menu_switch(
-                            !self.workspace.preferences.native_colors_only,
+                .child({
+                    use crate::workspace::WebColorMode::*;
+                    let mut colors = line("网页配色");
+                    for (label, mode) in [
+                        ("原生", Native),
+                        ("跟随 Mugi", Follow),
+                        ("强制深色", ForceDark),
+                    ] {
+                        colors = colors.child(button(
+                            label,
+                            self.workspace.preferences.web_color_mode == mode,
                             t,
-                        ))
-                        .on_click(cx.listener(|a, _, _, cx| {
-                            a.workspace.preferences.native_colors_only ^= true;
-                            a.sync_web_colors();
-                            cx.notify();
-                        })),
-                )
+                            cx,
+                            move |a, _, cx| {
+                                a.workspace.preferences.web_color_mode = mode;
+                                a.sync_web_colors();
+                                cx.notify();
+                            },
+                        ));
+                    }
+                    colors
+                })
                 .child(note(
-                    "开启后会调暗浅色网页。关闭后，网站仍可使用自己的深色主题。",
+                    "原生跟随系统。强制深色始终向网站请求深色主题，可在网站菜单中单独关闭自动调暗。",
                     t,
                 ))
                 .children(
@@ -1486,13 +1615,18 @@ impl MugiApp {
                         (
                             3,
                             format!(
-                                "{}  ·  {:?}",
+                                "{}  ·  {}",
                                 if self.workspace.toolbar_mode == ToolbarMode::Top {
                                     "顶部工具栏"
                                 } else {
                                     "侧栏工具栏"
                                 },
-                                self.workspace.preferences.engine
+                                self.workspace
+                                    .preferences
+                                    .default_site()
+                                    .map_or(self.workspace.preferences.engine.label(), |s| s
+                                        .name
+                                        .as_str())
                             ),
                         ),
                         (4, self.setup.default.clone()),

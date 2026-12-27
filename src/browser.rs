@@ -21,6 +21,7 @@ pub struct Page {
     incoming: Option<crate::webview::NewWindow>,
     events: async_channel::Receiver<Event>,
     listener: Option<gpui::Task<()>>,
+    notifications: Vec<crate::notifications::Pending>,
 }
 
 pub type Markers = Rc<RefCell<Vec<(Bounds<Pixels>, f32, [u8; 3])>>>;
@@ -453,6 +454,7 @@ impl MugiApp {
                 incoming,
                 events,
                 listener: None,
+                notifications: Vec::new(),
             },
         );
         self.listen_page(id, window, cx);
@@ -495,6 +497,38 @@ impl MugiApp {
                                 page.incoming.take();
                                 page.failed = true;
                                 let _ = page.host.set_visible(false);
+                            }
+                            Event::Toast(toast) => {
+                                if let Some(tx) = page.host.event_sender() {
+                                    page.notifications.retain(|n| n.active());
+                                    if page.notifications.len() >= 16 {
+                                        page.notifications.remove(0);
+                                    }
+                                    page.notifications.push(crate::notifications::Pending::start(toast, tx, cx));
+                                }
+                            }
+                            Event::ToastClicked(toast) => {
+                                // The receiver follows the live page across window transfers.
+                                let space = page.space.clone();
+                                if !this.workspace.data.get(&space).is_some_and(|d| d.tabs.contains_key(&id))
+                                    || !page.host.address_title().is_ok_and(|(url, _)| {
+                                        crate::webview::site::origin(&url).as_ref() == Some(&toast.origin)
+                                    })
+                                {
+                                    return;
+                                }
+                                page.wake();
+                                if this.activity.fullscreen.active() {
+                                    this.exit_fullscreen(window, cx);
+                                }
+                                this.close_panel(cx);
+                                this.editing = None;
+                                this.switch_space(&space, cx);
+                                if this.workspace.current == space {
+                                    this.select_tab(&id, false, cx);
+                                    window.activate_window();
+                                    toast.clicked();
+                                }
                             }
                             Event::Download(pending) => {
                                 let space = page.space.clone();

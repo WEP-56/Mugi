@@ -1,4 +1,4 @@
-use super::{CATALOG, State, root};
+use super::{CATALOG, OtherAction, State, root};
 use crate::webview::{Event, WebViewHost};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
@@ -98,6 +98,65 @@ async fn add(
     Ok(ext)
 }
 
+pub struct OtherExtension {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+}
+
+fn outside_catalog(key: &str) -> bool {
+    !CATALOG.iter().any(|p| p.id == key)
+}
+
+#[test]
+fn other_extensions_exclude_catalog_ids() {
+    assert!(CATALOG.iter().all(|p| !outside_catalog(p.id)));
+    assert!(outside_catalog("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+}
+
+fn profile7(host: &WebViewHost) -> Result<ICoreWebView2Profile7> {
+    let view = host.webview().context("网页引擎未就绪")?;
+    unsafe { Ok(view.cast::<ICoreWebView2_13>()?.Profile()?.cast()?) }
+}
+
+pub async fn others(host: &WebViewHost, action: OtherAction) -> Result<Vec<OtherExtension>> {
+    let profile = profile7(host)?;
+    let mut items = list(&profile).await?;
+    let target = match action {
+        OtherAction::Refresh => None,
+        OtherAction::Enable(key, enabled) => Some((key, Some(enabled))),
+        OtherAction::Remove(key) => Some((key, None)),
+    };
+    if let Some((key, enabled)) = target {
+        anyhow::ensure!(outside_catalog(&key), "请通过内置扩展列表操作");
+        let ext = items
+            .iter()
+            .find(|e| id(e).is_ok_and(|v| v == key))
+            .context("扩展已不存在，请刷新列表")?;
+        change(ext, enabled).await?;
+        items = list(&profile).await?;
+    }
+    let mut rows = Vec::new();
+    for ext in items {
+        let id = id(&ext)?;
+        if !outside_catalog(&id) {
+            continue;
+        }
+        let mut raw = PWSTR::null();
+        let mut enabled = BOOL::default();
+        unsafe { ext.Name(&mut raw)? };
+        let name = CoTaskMemPWSTR::from(raw).to_string();
+        unsafe { ext.IsEnabled(&mut enabled)? };
+        rows.push(OtherExtension {
+            id,
+            name,
+            enabled: enabled.as_bool(),
+        });
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name).then(a.id.cmp(&b.id)));
+    Ok(rows)
+}
+
 // All profile mutations run on the UI apartment under the catalog lock.
 pub async fn sync(
     host: &WebViewHost,
@@ -106,12 +165,7 @@ pub async fn sync(
     restore: bool,
     executor: &gpui::BackgroundExecutor,
 ) -> Result<Option<Vec<super::scripts::Script>>> {
-    let view = host.webview().context("网页引擎未就绪")?;
-    let profile = unsafe {
-        view.cast::<ICoreWebView2_13>()?
-            .Profile()?
-            .cast::<ICoreWebView2Profile7>()?
-    };
+    let profile = profile7(host)?;
     let installed = list(&profile).await?;
     let space_dir = crate::storage::space_dir(&crate::storage::root()?, space)?;
     let packages = root()?;

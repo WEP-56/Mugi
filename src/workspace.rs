@@ -237,14 +237,40 @@ pub struct Workspace {
     pub next_seq: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub enum WebColorMode {
+    Native,
+    Follow,
+    #[default]
+    ForceDark,
+}
+
+fn read_web_color_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<WebColorMode, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Mode(WebColorMode),
+        NativeOnly(bool),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Mode(mode) => mode,
+        Stored::NativeOnly(true) => WebColorMode::Native,
+        Stored::NativeOnly(false) => WebColorMode::ForceDark,
+    })
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Preferences {
     #[serde(default)]
     pub gumi: bool,
     #[serde(default)]
     pub gumi_coat: usize,
-    #[serde(default)]
-    pub native_colors_only: bool,
+    #[serde(
+        default,
+        alias = "native_colors_only",
+        deserialize_with = "read_web_color_mode"
+    )]
+    pub web_color_mode: WebColorMode,
     #[serde(default)]
     pub hide_media_strip: bool,
     #[serde(default)]
@@ -257,6 +283,16 @@ pub struct Preferences {
     pub reduced: bool,
     pub start_empty: bool,
     pub engine: Engine,
+    #[serde(default)]
+    pub disable_ai: bool,
+    #[serde(default)]
+    pub ask_all: bool,
+    #[serde(default)]
+    pub ask_targets: Vec<String>,
+    #[serde(default)]
+    pub custom_sites: Vec<crate::search::Custom>,
+    #[serde(default)]
+    pub custom_default: String,
 }
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Engine {
@@ -264,16 +300,27 @@ pub enum Engine {
     Google,
     Bing,
     DuckDuckGo,
+    Baidu,
 }
 impl Engine {
+    pub fn label(self) -> &'static str {
+        crate::search::PROVIDERS
+            .iter()
+            .find(|item| item.target == crate::search::Target::Search(self))
+            .unwrap()
+            .name
+    }
+
     pub fn search(self, s: &str) -> String {
         let base = match self {
             Self::Google => return crate::sites::search_url(s),
             Self::Bing => "https://www.bing.com/search",
             Self::DuckDuckGo => "https://duckduckgo.com/",
+            Self::Baidu => "https://www.baidu.com/s",
         };
         let mut url = url::Url::parse(base).unwrap();
-        url.query_pairs_mut().append_pair("q", s.trim());
+        url.query_pairs_mut()
+            .append_pair(if self == Self::Baidu { "wd" } else { "q" }, s.trim());
         url.into()
     }
 }
@@ -404,12 +451,16 @@ impl std::ops::DerefMut for Workspace {
 
 impl Workspace {
     pub fn web_colors(&self, data: &SpaceData, url: &str) -> crate::webview::Colors {
-        let dark = self.theme == ThemeMode::Dark;
-        let adaptive = dark
-            && !self.preferences.native_colors_only
+        let mode = self.preferences.web_color_mode;
+        let scheme = match mode {
+            WebColorMode::Native => None,
+            WebColorMode::Follow => Some(self.theme),
+            WebColorMode::ForceDark => Some(ThemeMode::Dark),
+        };
+        let adaptive = mode == WebColorMode::ForceDark
             && crate::sites::web_host(url)
                 .is_some_and(|host| !data.dark_exceptions.contains(&host));
-        crate::webview::Colors { dark, adaptive }
+        crate::webview::Colors { scheme, adaptive }
     }
 
     pub fn uid(&mut self, prefix: &str) -> String {
