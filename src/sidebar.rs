@@ -186,9 +186,6 @@ impl MugiApp {
             } else {
                 self.sidebar_open
             };
-            let muted = theme.muted;
-            let ink = theme.ink;
-            let hover_bg = theme.hover;
 
             container = container.child(
                 div()
@@ -226,54 +223,17 @@ impl MugiApp {
                                     }),
                             )
                             .when(!compact, |d| d.child(crate::toolbar::drag_spacer()))
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .when(compact, |d| d.flex_col().gap(px(2.0)))
-                                    .when(!compact, |d| d.gap(px(1.0)))
-                                    .child(
-                                        tool_button(
-                                            "side-toolbar-top",
-                                            28.0,
-                                            7.0,
-                                            muted,
-                                            ink,
-                                            hover_bg,
-                                            false,
-                                            false,
-                                        )
-                                        .child(ui_icon("icons/ui/panel-top-open.svg", 17.0, muted))
-                                        .on_click(
-                                            cx.listener(|this, _: &ClickEvent, _w, cx| {
-                                                this.toggle_toolbar_mode(cx);
-                                            }),
-                                        ),
-                                    )
-                                    .child(self.render_sidebar_toggle_btn(
-                                        "side-toggle-btn",
-                                        17.0,
-                                        28.0,
-                                        sidebar_expanded,
-                                        theme,
-                                        cx,
-                                    )),
-                            ),
+                            .child(self.render_sidebar_toggle_btn(
+                                "side-toggle-btn",
+                                17.0,
+                                28.0,
+                                sidebar_expanded,
+                                theme,
+                                cx,
+                            )),
                     )
                     .when(!compact, |d| {
-                        d.child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(self.render_address_bar(false, true, m, theme, cx)),
-                                )
-                                .child(self.split_button(true, theme, cx)),
-                        )
+                        d.child(self.render_address_bar(false, true, m, theme, cx))
                     }),
             );
         }

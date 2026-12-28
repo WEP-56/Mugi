@@ -989,11 +989,12 @@ mod tests {
         };
         let button = Zone::SplitButton("current".into());
         layout.rows.push((rect(0., 96., 240., 580.), Zone::Tail));
-        layout.rows.push((rect(12., 54., 185., 32.), Zone::Address));
+        layout.rows.push((rect(12., 54., 218., 32.), Zone::Address));
         layout
             .rows
             .push((rect(203., 48., 32., 36.), button.clone()));
         let pos = layout.logical(330, 105);
+        assert_eq!(layout.target(pos).unwrap().zone, button);
         let landing = layout.external_target(pos).unwrap();
         assert_eq!(landing.zone, button);
         assert_eq!(DragState::default().split(landing).zone, button);

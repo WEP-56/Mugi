@@ -22,17 +22,19 @@ pub(crate) fn drag_spacer() -> gpui::Div {
 }
 
 impl MugiApp {
-    pub(crate) fn split_button(
+    fn split_button(
         &self,
         sidebar: bool,
+        tool_w: f32,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (id, size, icon_size) = if sidebar {
-            ("side-split-btn", 28., 16.5)
+        let id = if sidebar {
+            "side-split-btn"
         } else {
-            ("top-split-view", 32., 18.5)
+            "top-split-view"
         };
+        let icon_size = 16.5;
         let active = self.workspace.active_tab();
         let split = self.workspace.layout().current_group().is_some();
         let offered = self.motion.split_offered();
@@ -49,14 +51,15 @@ impl MugiApp {
         };
         let mut btn = tool_button(
             id,
-            size,
-            7.,
+            28.,
+            6.,
             color,
             theme.ink,
             theme.hover,
             split || offered,
             active.is_none(),
         )
+        .w(px(tool_w))
         .relative()
         .border_1()
         .border_color(theme.ink.opacity(0.))
@@ -170,7 +173,7 @@ impl MugiApp {
         let address_w = if m.narrow {
             240.0_f32.min((m.width - 210.0).max(120.0))
         } else {
-            m.address_width()
+            m.address_width() + 29.0
         };
 
         div()
@@ -268,30 +271,6 @@ impl MugiApp {
                             .mr(px(end_mr))
                             .when(!m.narrow, |d| d.child(drag_spacer()))
                             .when(!m.compact_980, |d| d.child(self.activity_button(theme, cx)))
-                            .when(!m.compact_440, |d| {
-                                let hover_bg = theme.hover;
-                                let ink = theme.ink;
-                                let muted = theme.muted;
-                                d.child(
-                                    tool_button(
-                                        "top-toolbar-mode",
-                                        32.0,
-                                        7.0,
-                                        muted,
-                                        ink,
-                                        hover_bg,
-                                        false,
-                                        false,
-                                    )
-                                    .child(ui_icon("icons/ui/panel-top-close.svg", 18.0, muted))
-                                    .on_click(cx.listener(
-                                        |this, _: &ClickEvent, _w, cx| {
-                                            this.toggle_toolbar_mode(cx);
-                                        },
-                                    )),
-                                )
-                            })
-                            .child(self.split_button(false, theme, cx))
                             .child({
                                 let active_id_for_menu = active_id.clone();
                                 let muted = theme.muted;
@@ -704,6 +683,7 @@ impl MugiApp {
                         })),
                 )
             })
+            .child(self.split_button(in_sidebar, tool_w, theme, cx))
     }
 
     pub(crate) fn render_caption_buttons(
