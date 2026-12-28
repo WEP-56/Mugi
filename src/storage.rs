@@ -25,6 +25,17 @@ struct Index {
     next_seq: u64,
 }
 
+// GPUI chooses its swap chain before opening the first window.
+pub static FRAME_COMPOSITION: std::sync::LazyLock<bool> =
+    std::sync::LazyLock::new(|| root().is_ok_and(|dir| frame_composition_at(&dir)));
+
+fn frame_composition_at(dir: &std::path::Path) -> bool {
+    fs::read_to_string(dir.join("spaces.toml"))
+        .ok()
+        .and_then(|s| toml::from_str::<Index>(&s).ok())
+        .is_some_and(|i| i.preferences.frosted_frame)
+}
+
 pub fn needs_setup() -> bool {
     let Ok(dir) = root() else { return false };
     let path = dir.join("spaces.toml");
@@ -339,15 +350,20 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let (mut store, mut w) = Store::open(dir.path().into())?;
         assert!(!w.preferences.hide_media_strip && !w.preferences.hide_download_strip);
+        assert!(!frame_composition_at(dir.path()));
+        w.preferences.frosted_frame = true;
         w.preferences.hide_media_strip = true;
         store.save(&w)?;
         let (_, mut w) = Store::open(dir.path().into())?;
         assert!(w.preferences.hide_media_strip && !w.preferences.hide_download_strip);
+        assert!(w.preferences.frosted_frame && frame_composition_at(dir.path()));
+        w.preferences.frosted_frame = false;
         w.preferences.hide_media_strip = false;
         w.preferences.hide_download_strip = true;
         store.save(&w)?;
         let (_, w) = Store::open(dir.path().into())?;
         assert!(!w.preferences.hide_media_strip && w.preferences.hide_download_strip);
+        assert!(!frame_composition_at(dir.path()));
         Ok(())
     }
 
@@ -360,8 +376,10 @@ mod tests {
         ] {
             let mut raw = serde_json::to_value(Preferences::default())?;
             raw.as_object_mut().unwrap().remove("web_color_mode");
+            raw.as_object_mut().unwrap().remove("frosted_frame");
             raw["native_colors_only"] = old.into();
             let prefs: Preferences = serde_json::from_value(raw)?;
+            assert!(!prefs.frosted_frame);
             assert_eq!(prefs.web_color_mode, mode);
             let saved: Preferences = serde_json::from_slice(&serde_json::to_vec(&prefs)?)?;
             assert_eq!(saved.web_color_mode, mode);

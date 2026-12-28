@@ -67,7 +67,11 @@ impl MugiApp {
         }
 
         let pad = if compact { 9.0 } else { m.pad };
-        let top_offset = if sidebar_toolbar { m.page_top() } else { m.bar };
+        let top_offset = if sidebar_toolbar {
+            LayoutMetrics::SIDEBAR_TOOLBAR_TOP
+        } else {
+            m.bar
+        };
         let width = if compact { m.rail } else { m.side_size };
 
         let sections_pt = if compact {
@@ -169,7 +173,11 @@ impl MugiApp {
         if drawer {
             container = container
                 .child(self.overlay_marker(12., theme.frame))
-                .bg(theme.frame)
+                .bg(if self.frosted_frame {
+                    theme.frame.opacity(0.24)
+                } else {
+                    theme.frame
+                })
                 .rounded(px(12.0))
                 .pt(px(m.pad))
                 .shadow(theme.float_shadow())

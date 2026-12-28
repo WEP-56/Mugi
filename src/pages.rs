@@ -392,6 +392,9 @@ impl MugiApp {
             }
         };
 
+        // WebView2 paints its own opaque surface. Leave its overlay cutouts
+        // clear so the floating sidebar can show the same glass as the frame.
+        let glass_underlay = self.frosted_frame && self.live.get(tab_id).is_some_and(|p| p.visible);
         let mut well = div()
             .id(SharedString::from(format!("page-well-{tab_id_owned}")))
             .child(
@@ -432,7 +435,7 @@ impl MugiApp {
                     .size_full()
                     .rounded(px(radius))
                     .overflow_hidden()
-                    .bg(theme.surface)
+                    .when(!glass_underlay, |d| d.bg(theme.surface))
                     .child(content),
             );
 

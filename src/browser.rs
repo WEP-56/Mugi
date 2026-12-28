@@ -855,6 +855,7 @@ impl MugiApp {
             .frame
             .to_rgb();
         let rgb = [frame.r, frame.g, frame.b].map(|v| (v * 255.).round() as u8);
+        let frosted = self.frosted_frame;
         let host = page.host.clone();
         let markers = self.markers.clone();
         canvas(
@@ -875,7 +876,7 @@ impl MugiApp {
                         physical(bounds.size.width),
                         physical(bounds.size.height),
                     )
-                    .and_then(|_| host.set_rounded((radius * scale).round() as i32, rgb))
+                    .and_then(|_| host.set_rounded((radius * scale).round() as i32, rgb, frosted))
                     .and_then(|_| host.set_holes(holes, masks))
                 {
                     tracing::warn!(%error,"page layout");

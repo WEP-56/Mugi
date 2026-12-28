@@ -473,6 +473,8 @@
     "浅色": "Light",
     "深色": "Dark",
     "减弱动效": "Reduce motion",
+    "透明边框": "Transparent frame",
+    "重启 Mugi 后生效。": "Restart Mugi to apply.",
     "工具栏位置": "Toolbar",
     "顶部": "Top",
     "左侧栏内": "Sidebar",

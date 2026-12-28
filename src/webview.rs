@@ -162,6 +162,7 @@ struct Inner {
     parent_screen: Option<(i32, i32, i32, i32)>,
     radius: i32,
     frame_rgb: [u8; 3],
+    frosted_frame: bool,
     corners: crate::corners::Corners,
     popup_masks: Vec<crate::corners::Mask>,
     popup_corners: Vec<crate::corners::Corners>,
@@ -518,6 +519,7 @@ impl WebViewHost {
                 parent_screen: None,
                 radius: 12,
                 frame_rgb: [0; 3],
+                frosted_frame: false,
                 corners: Default::default(),
                 popup_masks: Vec::new(),
                 popup_corners: Vec::new(),
@@ -1122,11 +1124,13 @@ impl WebViewHost {
         Ok(())
     }
 
-    pub fn set_rounded(&self, radius: i32, rgb: [u8; 3]) -> Result<()> {
+    pub fn set_rounded(&self, radius: i32, rgb: [u8; 3], frosted: bool) -> Result<()> {
         let radius = radius.max(0);
         let changed = {
             let mut state = self.inner.borrow_mut();
-            let changed = state.radius != radius || state.frame_rgb != rgb;
+            let changed =
+                state.radius != radius || state.frame_rgb != rgb || state.frosted_frame != frosted;
+            state.frosted_frame = frosted;
             state.frame_rgb = rgb;
             state.radius = radius;
             changed
@@ -1171,7 +1175,13 @@ impl WebViewHost {
                 Ok(()) => {
                     self.inner.borrow_mut().corners = corners;
                     // Leave the entire antialiasing fringe inside the binary clip.
-                    radius / 2
+                    // On glass, expose the real backdrop outside the antialiasing
+                    // fringe instead of filling the entire corner with solid frame RGB.
+                    if self.inner.borrow().frosted_frame {
+                        (radius - 2).max(0)
+                    } else {
+                        radius / 2
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(%error,"native corner mask unavailable");

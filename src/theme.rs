@@ -182,6 +182,9 @@ pub struct LayoutMetrics {
 }
 
 impl LayoutMetrics {
+    // Center the 32px navigation row at the same height as the 48px top toolbar.
+    pub const SIDEBAR_TOOLBAR_TOP: f32 = 8.;
+
     // Leave a usable strip below Windows' top resize border even with the rail hidden.
     pub fn page_top(&self) -> f32 {
         self.edge.max(16.0)

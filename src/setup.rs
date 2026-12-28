@@ -814,6 +814,25 @@ impl MugiApp {
                         a.sidebar_open = true;
                     })),
             )
+            .when(!self.in_setup(), |d| {
+                let label = tr("透明边框");
+                d.child(
+                    row()
+                        .id(label)
+                        .cursor_pointer()
+                        .h(px(35.))
+                        .child(div().flex_1().child(label))
+                        .child(crate::components::menu_switch(p.frosted_frame, t))
+                        .on_click(cx.listener(|a, _, _, cx| {
+                            a.workspace.preferences.frosted_frame ^= true;
+                            cx.notify();
+                        })),
+                )
+                .when(
+                    p.frosted_frame && !*crate::storage::FRAME_COMPOSITION,
+                    |d| d.child(note(tr("重启 Mugi 后生效。"), t)),
+                )
+            })
             .child(engines)
             .when(!self.in_setup(), |d| {
                 d.child(self.custom_search(t, cx))

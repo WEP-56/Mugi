@@ -286,6 +286,8 @@ pub struct Preferences {
     pub disable_update_check: bool,
     pub onboarding: bool,
     pub reduced: bool,
+    #[serde(default)]
+    pub frosted_frame: bool,
     pub start_empty: bool,
     pub engine: Engine,
     #[serde(default)]

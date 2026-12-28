@@ -332,6 +332,7 @@ pub struct MugiApp {
     displayed_space: String,
     window_id: gpui::WindowId,
     native_window: Option<HWND>,
+    frosted_frame: bool,
     private: Option<std::rc::Rc<tempfile::TempDir>>,
     save_failed: bool,
     pending_save: Option<gpui::Task<()>>,
@@ -811,6 +812,7 @@ impl MugiApp {
             private,
             window_id,
             native_window: hwnd(window).ok(),
+            frosted_frame: false,
             save_failed: false,
             pending_save: None,
             drag: Self::init_drop(window, cx),
@@ -882,6 +884,17 @@ impl MugiApp {
             &self.google_search_input,
         ] {
             input.update(cx, |inp, cx| inp.update_theme(&theme, cx));
+        }
+    }
+
+    fn set_frosted_frame(&mut self, enabled: bool, window: &Window) {
+        if self.frosted_frame != enabled {
+            self.frosted_frame = enabled;
+            window.set_background_appearance(if enabled {
+                gpui::WindowBackgroundAppearance::Blurred
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            });
         }
     }
 
@@ -1885,6 +1898,7 @@ impl Render for MugiApp {
         }
         let curtain = self.curtain(window, cx);
         if self.in_setup() {
+            self.set_frosted_frame(false, window);
             self.drag.layout.borrow_mut().blocked = true;
             self.drag.clear();
             return self
@@ -1956,6 +1970,9 @@ impl Render for MugiApp {
         );
 
         let full = self.activity.fullscreen.active();
+        let frosted =
+            !full && self.workspace.preferences.frosted_frame && *storage::FRAME_COMPOSITION;
+        self.set_frosted_frame(frosted, window);
         self.update_motion(&mut m, switched, window, cx);
         let drawer = !full && self.peek;
 
@@ -1982,7 +1999,13 @@ impl Render for MugiApp {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(theme.frame)
+            .bg(if frosted {
+                theme
+                    .frame
+                    .opacity(if theme.is_dark() { 0.66 } else { 0.72 })
+            } else {
+                theme.frame
+            })
             .text_color(theme.ink)
             .font_family(FONT_UI)
             .text_size(px(14.0))
@@ -2112,6 +2135,15 @@ impl Render for MugiApp {
                         .absolute()
                         .top_0()
                         .left_0()
+                        .w(px(m.rail))
+                        .h(px(LayoutMetrics::SIDEBAR_TOOLBAR_TOP))
+                        .window_control_area(gpui::WindowControlArea::Drag),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(m.rail))
                         .right_0()
                         .h(px(m.page_top()))
                         .window_control_area(gpui::WindowControlArea::Drag),
@@ -2163,7 +2195,14 @@ fn main() {
         .init();
     unsafe {
         let _ = SetCurrentProcessExplicitAppUserModelID(windows::core::w!("Mugi.Browser"));
-        std::env::set_var("GPUI_DISABLE_DIRECT_COMPOSITION", "true");
+        std::env::set_var(
+            "GPUI_DISABLE_DIRECT_COMPOSITION",
+            if *storage::FRAME_COMPOSITION {
+                "false"
+            } else {
+                "true"
+            },
+        );
     }
 
     let launches = match system_browser::launches() {

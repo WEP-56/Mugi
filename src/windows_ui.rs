@@ -26,6 +26,7 @@ struct DisplayPrefs {
     ask_targets: Vec<String>,
     custom_sites: Vec<crate::search::Custom>,
     custom_default: String,
+    frosted_frame: bool,
     hide_media_strip: bool,
     hide_download_strip: bool,
 }
@@ -40,6 +41,7 @@ impl DisplayPrefs {
             ask_targets: p.ask_targets.clone(),
             custom_sites: p.custom_sites.clone(),
             custom_default: p.custom_default.clone(),
+            frosted_frame: p.frosted_frame,
             hide_media_strip: p.hide_media_strip,
             hide_download_strip: p.hide_download_strip,
         }
@@ -54,6 +56,7 @@ impl DisplayPrefs {
         w.preferences
             .custom_default
             .clone_from(&self.custom_default);
+        w.preferences.frosted_frame = self.frosted_frame;
         w.preferences.hide_media_strip = self.hide_media_strip;
         w.preferences.hide_download_strip = self.hide_download_strip;
     }
