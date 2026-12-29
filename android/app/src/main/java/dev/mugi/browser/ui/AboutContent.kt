@@ -27,7 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import dev.mugi.browser.BuildConfig
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -46,13 +46,10 @@ internal fun AboutContent(
     palette: MugiPalette,
     updater: UpdateManager,
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by updater.status.collectAsState()
     val dl by updater.download.collectAsState()
-    val versionName = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "0.1.0"
-    }
+    val versionName = BuildConfig.VERSION_NAME
 
     // Hero brand block
     Row(

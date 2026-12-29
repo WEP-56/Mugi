@@ -6,6 +6,13 @@ import java.net.IDN
 import java.net.URI
 import java.net.URLEncoder
 
+internal fun appSchemeAllowed(scheme: String?, targeted: Boolean) = when (scheme?.lowercase()) {
+    null, "", "file", "content", "about", "data", "blob", "javascript", "intent",
+    "android-app", "android.resource", "chrome", "chrome-native", "mugi" -> false
+    "http", "https" -> targeted
+    else -> true
+}
+
 internal object Addresses {
     val home = Page(START, "新标签页", "搜索")
     private val scheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")

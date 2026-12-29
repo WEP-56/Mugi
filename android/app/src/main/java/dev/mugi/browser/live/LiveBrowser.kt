@@ -68,6 +68,16 @@ internal class LiveBrowser(
         if (tab.id !in home.mru) home else home.copy(tabs = home.tabs.map { if (it.id == tab.id) tab else it })
     })
 
+    // A changing counter in document.title is not a navigation. Keep the latest title
+    // in memory and let the next normal session write include it.
+    fun updateTitle(spaceId: Long, id: Long, url: String, title: String?) {
+        val s = state.value
+        val tab = s.spaces.find { it.id == spaceId }?.tabs?.find { it.id == id } ?: return
+        if (tab.load != PageLoad.COMPLETE || tab.page.url != url || url == START) return
+        val page = Addresses.page(url, title)
+        if (page != tab.page) mutable.value = s.replace(tab.copy(page = page))
+    }
+
     // A detached or moved WebView must never update a different space.
     fun report(spaceId: Long, id: Long, url: String, title: String?, load: PageLoad,
                back: Page?, forward: Page?, visit: Boolean) {
@@ -124,6 +134,14 @@ internal class LiveBrowser(
         }
     }
 
+    // The dead renderer has no usable history. Keep the last URL and an escape to Home.
+    fun interruptPage(id: Long) {
+        val s = state.value
+        val current = s.current
+        if (current.id != id || current.page.url == START) return
+        mutable.value = s.replace(current.copy(previous = Addresses.home, next = null, load = PageLoad.INTERRUPTED))
+    }
+
     override fun dispatch(action: Action) {
         val before = state.value
         val tab = before.current
@@ -131,7 +149,7 @@ internal class LiveBrowser(
             is Go -> {
                 val url = Addresses.webUrl(action.url) ?: return
                 val target = Addresses.page(url)
-                if (tab.page.url == START) {
+                if (tab.page.url == START || tab.load == PageLoad.INTERRUPTED) {
                     host?.discard(tab.id)
                     publish(before.replace(tab.copy(page = target, previous = Addresses.home, next = null,
                         load = PageLoad.LOADING, revision = tab.revision + 1)))
@@ -139,8 +157,11 @@ internal class LiveBrowser(
                 return
             }
             Back, Forward, Reload -> {
-                if (action == Back && tab.previous == Addresses.home) {
+                if (action == Reload && tab.load == PageLoad.INTERRUPTED) {
+                    dispatch(Go(tab.page.url))
+                } else if (action == Back && tab.previous == Addresses.home) {
                     publish(before.replace(Tab(tab.id, Addresses.home, next = tab.page, revision = tab.revision + 1)))
+                    host?.sync(state.value)
                 } else if (tab.page.url == START) {
                     if (action == Forward) tab.next?.let { page ->
                         publish(before.replace(Tab(tab.id, page, previous = Addresses.home, revision = tab.revision + 1)))

@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AddressDragTest {
+    @Test fun webDockRequiresDeliberatePullAndHidesSooner() {
+        assertNull(dockSwipe(0f, 0f))
+        assertNull(dockSwipe(2f, 50f))
+        assertNull(dockSwipe(80f, 65f))
+        assertEquals(false, dockSwipe(10f, 60f))
+        assertEquals(true, dockSwipe(0f, -18f))
+    }
+
+    @Test fun jellyCanStartVerticallyAndRetractBeforeRelease() {
+        assertTrue(startsSwitch(0f, -12f))
+        assertTrue(startsSwitch(18f, -2f))
+        assertFalse(startsSwitch(0f, 18f))
+        assertFalse(startsSwitch(-25f, -4f))
+        assertTrue(tossArmed(-120f))
+        assertFalse(tossArmed(-60f))
+        assertFalse(tossArmed(120f))
+    }
+
     @Test fun refreshArmsAndCanBeRetracted() {
         val drag = AddressDrag(true)
         drag.move(2f, -5f)

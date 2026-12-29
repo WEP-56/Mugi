@@ -88,6 +88,11 @@ private const val PULL_DP = 44f
 private const val HOLD_MS = 460L
 private const val EDGE_DP_ZONE = 46f
 
+internal fun tossArmed(dy: Float) = -dy >= LIFT_DEAD_DP + THROW_DP
+
+internal fun startsSwitch(travel: Float, dy: Float) =
+    (travel > 7f && travel > abs(dy) * 0.7f) || (dy < -9f && -dy > abs(travel))
+
 private fun fitOf(screenW: Float): Float = min(1f, screenW / 400f)
 
 private fun cardOffsetDp(d: Float, screenW: Float): Float =
@@ -122,7 +127,6 @@ private class MagicGestureState {
     var list: List<Tab> = emptyList()
     var pending: MutableList<Long> = mutableListOf()
     var origin: Long = -1L
-    var needReset = false
     var liftTo = 0f
     var focusTo = 0f
     var cruise = 0f
@@ -255,7 +259,7 @@ private fun GhostCard(
 
 /**
  * The Jelly Magic Key: liquid-neck physics, continuous gestures (tap, horizontal drag switch,
- * variable-speed edge cruise, consecutive upward throw close, downward pull-to-new with undo,
+ * variable-speed edge cruise, release-to-close upward throw, downward pull-to-new with undo,
  * hold-to-inflate into Tab Manager, optional double-tap restore, left-hand mirror, quiet mode).
  */
 @Composable
@@ -447,7 +451,6 @@ fun MagicKey(
         g.pending.add(t.id)
         g.list = g.list.filterNot { it.id == t.id }
         g.idx = max(0, min(g.idx, g.list.size - 1))
-        g.needReset = true
         g.liftTo = 0f
         lift.floatValue = 0f
         closing = false
@@ -463,17 +466,12 @@ fun MagicKey(
         val n = g.list.size
         val travel = latestDir * g.tx
         val up = max(0f, -g.ty - LIFT_DEAD_DP)
-        if (g.needReset && up == 0f) g.needReset = false
-        val lt = if (!g.needReset && n > 0) up else 0f
+        val lt = if (n > 0) up else 0f
         if (lt != g.liftTo) {
             g.liftTo = lt
             tossCue.snap((lt / THROW_DP).coerceAtMost(1f))
-            closing = lt > 9f
+            closing = tossArmed(g.ty)
             lift.floatValue = lt
-        }
-        if (lt > THROW_DP) {
-            toss()
-            return
         }
         if (up > 8f) return // Lock selection while lifting card
 
@@ -511,7 +509,6 @@ fun MagicKey(
         g.list = all
         g.pending = mutableListOf()
         g.origin = all.firstOrNull()?.id ?: -1L
-        g.needReset = false
         g.liftTo = 0f
         g.focusTo = 0f
         g.cruise = 0f
@@ -595,7 +592,6 @@ fun MagicKey(
         g.mode = ""
         g.pending = mutableListOf()
         g.armed = false
-        g.needReset = false
         g.cruise = 0f
         g.edge = 0f
         g.cruised = false
@@ -935,12 +931,9 @@ fun MagicKey(
                                     cancelled = true
                                     break
                                 }
-                                if (!change.pressed) {
-                                    change.consume()
-                                    break
-                                }
                                 if (g.holdFired || !g.down) {
                                     change.consume()
+                                    if (!change.pressed) break
                                     continue
                                 }
                                 change.consume()
@@ -957,7 +950,7 @@ fun MagicKey(
                                         g.holdJob = null
                                         press.go(1f, Motion.Move, latestQuiet)
                                     }
-                                    if (travel > 7f && travel > abs(g.ty) * 0.7f) {
+                                    if (startsSwitch(travel, g.ty)) {
                                         beginSwitch()
                                     } else if (latestPullNew && g.ty > 9f && g.ty > abs(g.tx)) {
                                         g.mode = "pull"
@@ -984,6 +977,7 @@ fun MagicKey(
                                     hy.snap(clamp(g.ty * 0.3f, -14f, 10f))
                                     if (g.mode == "switch") updateSwitch(0f)
                                 }
+                                if (!change.pressed) break
                             }
                         } catch (t: Throwable) {
                             cancelled = true
@@ -993,6 +987,7 @@ fun MagicKey(
                                 if (cancelled) {
                                     finish(null, cancelled = true)
                                 } else if (g.mode == "switch") {
+                                    if (tossArmed(g.ty)) toss()
                                     finish(g.idx, cancelled = false)
                                 } else if (g.mode == "pull") {
                                     val fire = g.armed
@@ -1004,8 +999,9 @@ fun MagicKey(
                                         latestOnGesture(Gesture.PULL)
                                     }
                                 } else {
+                                    val tap = !g.moved
                                     finish(null, cancelled = true)
-                                    handleTap()
+                                    if (tap) handleTap()
                                 }
                             } else if (cancelled) {
                                 clearTimers()

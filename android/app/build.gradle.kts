@@ -24,8 +24,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // versionCode rule: major*10000 + minor*100 + patch (CI enforces this for android-vX.Y.Z)
-        versionCode = 100
-        versionName = "0.1.0"
+        versionCode = 101
+        versionName = "0.1.1"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -53,7 +53,10 @@ android {
             }
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // Optional offline WebView checks, with their own data directory and launcher.
     if (providers.gradleProperty("mugiSmoke").isPresent) {
         buildTypes.create("smoke") {

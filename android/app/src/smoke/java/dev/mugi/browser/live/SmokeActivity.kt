@@ -21,7 +21,7 @@ class SmokeActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val browser = LiveBrowser(Session.fresh(), false) {}
         val state = browser.state.value
-        tab = WebTab(this, state.spaceId, state.current.id, browser, actions, { _, _ -> }, { null }, ::finish)
+        tab = WebTab(this, state.spaceId, state.current.id, browser, actions, { _, _ -> }, { null }, { finish() })
         // Match the real viewport, which leaves the system bars outside the WebView.
         val host = FrameLayout(this)
         host.addView(tab.view, FrameLayout.LayoutParams(-1, -1))

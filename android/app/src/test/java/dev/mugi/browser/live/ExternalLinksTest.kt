@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ExternalLinksTest {
+    @Test fun outboundLinksOnlyAllowAppSchemesOrTargetedWebIntents() {
+        for (scheme in listOf(null, "", "File", "content", "javascript", "DATA", "intent", "about", "blob")) {
+            assertFalse(appSchemeAllowed(scheme, true))
+        }
+        assertFalse(appSchemeAllowed("https", false))
+        assertTrue(appSchemeAllowed("https", true))
+        assertTrue(appSchemeAllowed("bilibili", false))
+        assertTrue(appSchemeAllowed("mailto", false))
+    }
+
     @Test fun viewDataOnlyAcceptsHttpAndHttps() {
         assertEquals("https://example.com/path", ExternalLinks.fromViewData("https://example.com/path"))
         assertNull(ExternalLinks.fromViewData("javascript:alert(1)"))

@@ -46,6 +46,13 @@ const val ADDRESS_SWIPE_DP = 56f
 private const val ADDRESS_DEAD_DP = 8f
 private const val REFRESH_DP = 56f
 
+internal fun dockSwipe(dx: Float, dy: Float): Boolean? = when {
+    abs(dy) < abs(dx) * 1.5f -> null
+    dy <= -18f -> true
+    dy >= 60f -> false
+    else -> null
+}
+
 internal class AddressDrag(private val canReload: Boolean) {
     enum class Mode { TAP, HISTORY, REFRESH, CANCEL }
     var mode = Mode.TAP

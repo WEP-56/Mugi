@@ -38,10 +38,7 @@ internal class UpdateManager(private val context: Context) {
 
     @Volatile private var cancelled = false
 
-    private val localVersion: String
-        get() = runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.1.0"
-        }.getOrDefault("0.1.0")
+    private val localVersion = dev.mugi.browser.BuildConfig.VERSION_NAME
 
     suspend fun check() {
         if (mutableStatus.value == UpdateStatus.Checking) return

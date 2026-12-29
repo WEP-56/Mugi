@@ -30,7 +30,7 @@ data class Page(
     val canBookmark get() = url != START && !url.startsWith("search:")
 }
 
-enum class PageLoad { IDLE, LOADING, COMPLETE, FAILED }
+enum class PageLoad { IDLE, LOADING, COMPLETE, FAILED, INTERRUPTED }
 
 data class Tab(
     val id: Long,

@@ -822,7 +822,7 @@ private fun SettingsContent(
         ) {
             Text("关于 Mugi", color = palette.ink, fontSize = 18.sp)
             Text(
-                text = runCatching { "v" + context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrDefault(""),
+                text = "v" + dev.mugi.browser.BuildConfig.VERSION_NAME,
                 color = palette.mute, fontSize = 15.sp,
             )
         }

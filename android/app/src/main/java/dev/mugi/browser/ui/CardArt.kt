@@ -31,6 +31,8 @@ internal object CardCovers {
     private const val W = 960
     private const val H = 540
     private val cache = LruCache<String, CardArt>(8)
+    fun trim() = cache.trimToSize(2)
+
     private var files: Set<String>? = null
     private var catalog = CardCatalog(emptyList())
     private var ink = JSONObject()
@@ -66,7 +68,11 @@ internal object CardCovers {
             val canvas = Canvas(art)
             assets.open("cards/$file").use { stream ->
                 if (file.endsWith(".svg")) {
-                    SVG.getFromInputStream(stream).renderToCanvas(canvas, RectF(0f, 0f, W.toFloat(), H.toFloat()))
+                    val svg = SVG.getFromInputStream(stream)
+                    // Absolute root dimensions otherwise override the bitmap viewport.
+                    svg.setDocumentWidth(W.toFloat())
+                    svg.setDocumentHeight(H.toFloat())
+                    svg.renderToCanvas(canvas)
                 } else {
                     val bitmap = requireNotNull(BitmapFactory.decodeStream(stream))
                     canvas.drawBitmap(bitmap, null, Rect(0, 0, W, H), Paint(Paint.FILTER_BITMAP_FLAG))

@@ -36,6 +36,43 @@ class LiveBrowserTest {
         live.report(state.spaceId, state.current.id, address, "Example", PageLoad.COMPLETE, null, null, true)
     }
 
+    @Test fun dynamicTitlesDoNotRewriteSessionOrChangeHistory() {
+        visit()
+        val saved = snapshot
+        val tab = state.current.id
+        repeat(50) { live.updateTitle(1, tab, url, "Inbox $it") }
+        assertSame(saved, snapshot)
+        assertEquals("Inbox 49", state.current.page.title)
+        assertEquals("Example", state.history.single().page.title)
+        live.updateTitle(1, tab, "https://old.example/", "stale")
+        live.updateTitle(2, tab, url, "another space")
+        send(Bookmark(url))
+        assertEquals("Inbox 49", snapshot.state.bookmarks.single().title)
+        send(Back)
+        live.updateTitle(1, tab, url, "late")
+        assertEquals(START, state.current.page.url)
+    }
+
+    @Test fun interruptedRendererCanRetryNavigateOrReturnHome() {
+        visit()
+        live.interruptPage(state.current.id + 1)
+        assertEquals(PageLoad.COMPLETE, state.current.load)
+        live.interruptPage(state.current.id)
+        assertEquals(PageLoad.INTERRUPTED, state.current.load)
+        assertFalse(state.current.canGoForward)
+        send(Reload)
+        assertEquals(PageLoad.LOADING, state.current.load)
+        assertEquals(url, state.current.page.url)
+        live.interruptPage(state.current.id)
+        send(Go("https://other.example/"))
+        assertEquals("https://other.example/", state.current.page.url)
+        live.interruptPage(state.current.id)
+        send(Back)
+        assertEquals(START, state.current.page.url)
+        live.interruptPage(state.current.id)
+        assertEquals(PageLoad.IDLE, state.current.load)
+    }
+
     @Test fun cleanStartAndNavigation() {
         assertEquals(START, state.current.page.url)
         assertTrue(state.guideSeen && state.history.isEmpty() && state.bookmarks.isEmpty())

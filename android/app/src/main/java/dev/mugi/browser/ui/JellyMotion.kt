@@ -65,7 +65,7 @@ fun rememberJellyMotion(tab: Tab, quiet: Boolean): JellyMotion {
                 delay(75)
                 morph.animateTo(2f, tween(210))
                 if (!quiet) {
-                    while (true) {
+                    repeat(12) {
                         phase.animateTo(1f, tween(920, easing = LinearEasing))
                         phase.snapTo(0f)
                     }

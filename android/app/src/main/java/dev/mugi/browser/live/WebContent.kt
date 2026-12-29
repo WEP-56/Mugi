@@ -1,7 +1,11 @@
 package dev.mugi.browser.live
 
+import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -20,10 +24,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.util.Consumer
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.webkit.ProfileStore
 import dev.mugi.browser.contract.*
+import dev.mugi.browser.ui.CardCovers
 import dev.mugi.browser.ui.LocalMugiPalette
 import dev.mugi.browser.ui.StartPageView
 
@@ -34,13 +40,34 @@ internal class WebContent(
 ) : BrowserContent, WebHost, DefaultLifecycleObserver {
     private val views = linkedMapOf<Long, WebTab>()
     private val frozen = linkedMapOf<Long, Bundle>()
+    private val progress = mutableStateMapOf<Long, Int>()
     private val images = mutableStateMapOf<Long, ImageBitmap>()
     private var appliedSettings: Settings? = null
     private val previewOrder = linkedSetOf<Long>()
     private var owners = emptyMap<Long, Long>()
     private var generation by mutableIntStateOf(0)
 
+    private val handler = Handler(activity.mainLooper)
+    private val sleepers = mutableMapOf<Long, Runnable>()
+    private var foreground by mutableStateOf(false)
+    private val lowRam = activity.getSystemService(ActivityManager::class.java).isLowRamDevice
+    private val viewLimit = if (lowRam) 2 else 3
+    private val previewLimit = if (lowRam) 6 else 18
+    private val lastCrash = mutableMapOf<Long, Long>()
+    private val trimListener = Consumer<Int> { level ->
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            trimPreviews(if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) 0 else 2)
+            CardCovers.trim()
+        }
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            val current = browser.state.value.current
+            views.values.toList().filter { it.id != current.id || current.page.url == START }.forEach(::freeze)
+        }
+    }
+    private var lastReload: Pair<Long, Long>? = null
+
     override fun usesWebView(tab: Tab) = tab.page.url != START
+    override fun loadingProgress(tab: Tab) = progress[tab.id]
     override fun preview(tab: Tab) = images[tab.id]
     private var previewInset: Int? = null
     override fun setPreviewBottomInset(px: Int?) {
@@ -51,20 +78,76 @@ internal class WebContent(
 
     fun attach() {
         browser.host = this
+        activity.addOnTrimMemoryListener(trimListener)
         activity.lifecycle.addObserver(this)
         sync(browser.state.value)
     }
 
-    override fun onPause(owner: LifecycleOwner) { views.values.forEach { it.view.onPause() } }
-    override fun onResume(owner: LifecycleOwner) { views.values.forEach { it.view.onResume() } }
+    // Timers are process-wide. Never pause them for an individual tab or a transient dialog.
+    override fun onStop(owner: LifecycleOwner) {
+        if (!activity.isFinishing) views.values.firstOrNull()?.view?.pauseTimers()
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        views.values.firstOrNull()?.view?.resumeTimers()
+    }
+
+    override fun onPause(owner: LifecycleOwner) {
+        foreground = false
+        updateActivity(browser.state.value.current)
+    }
+
+    override fun onResume(owner: LifecycleOwner) {
+        foreground = true
+        updateActivity(browser.state.value.current)
+    }
+
+    private fun updateActivity(current: Tab) {
+        for ((id, page) in views) {
+            val selected = id == current.id && current.page.url != START
+            page.setRunning(selected && foreground)
+            if (selected) {
+                cancelSleep(id)
+            } else if (id !in sleepers) {
+                val sleep = Runnable {
+                    sleepers.remove(id)
+                    val now = browser.state.value.current
+                    if (views[id] === page && (now.id != id || now.page.url == START)) freeze(page)
+                }
+                sleepers[id] = sleep
+                handler.postDelayed(sleep, 60_000)
+            }
+        }
+    }
+
+    private fun cancelSleep(id: Long) {
+        sleepers.remove(id)?.let(handler::removeCallbacks)
+    }
+
+    private fun freeze(page: WebTab) {
+        cancelSleep(page.id)
+        val bundle = Bundle()
+        if (page.view.saveState(bundle) != null) {
+            frozen[page.id] = bundle
+            if (frozen.size > 12) frozen.remove(frozen.keys.first())
+        }
+        progress.remove(page.id)
+        views.remove(page.id)
+        page.release()
+    }
 
     fun dispose() {
+        activity.removeOnTrimMemoryListener(trimListener)
         activity.lifecycle.removeObserver(this)
+        views.values.firstOrNull()?.view?.resumeTimers()
+        handler.removeCallbacksAndMessages(null)
+        sleepers.clear()
         browser.host = null
         actions.dispose()
         views.values.forEach { it.release() }
         views.clear()
         images.clear()
+        progress.clear()
         frozen.clear()
     }
 
@@ -72,7 +155,11 @@ internal class WebContent(
         images[id] = bitmap.asImageBitmap().also { it.prepareToDraw() }
         previewOrder.remove(id)
         previewOrder.add(id)
-        if (previewOrder.size > 18) {
+        trimPreviews(previewLimit)
+    }
+
+    private fun trimPreviews(limit: Int) {
+        while (previewOrder.size > limit) {
             val oldest = previewOrder.first()
             images.remove(oldest)
             previewOrder.remove(oldest)
@@ -80,7 +167,10 @@ internal class WebContent(
     }
 
     override fun discard(id: Long) {
+        lastCrash.remove(id)
+        cancelSleep(id)
         views.remove(id)?.release()
+        progress.remove(id)
         images.remove(id)
         previewOrder.remove(id)
         frozen.remove(id)
@@ -100,6 +190,7 @@ internal class WebContent(
             }
         }
         owners = updated
+        updateActivity(state.current)
         if (appliedSettings != state.settings) {
             views.values.forEach { it.settings(state.settings) }
             appliedSettings = state.settings
@@ -107,26 +198,24 @@ internal class WebContent(
     }
 
     private fun acquire(tab: Tab, space: Long): WebTab {
+        cancelSleep(tab.id)
         views.remove(tab.id)?.let {
             views[tab.id] = it
+            it.setRunning(foreground)
             it.resumePage()
             return it
         }
-        while (views.size >= 5) {
-            val old = views.values.firstOrNull { !it.view.isAttachedToWindow } ?: break
-            val bundle = Bundle()
-            if (old.view.saveState(bundle) != null) {
-                frozen[old.id] = bundle
-                if (frozen.size > 12) frozen.remove(frozen.keys.first())
-            }
-            views.remove(old.id)
-            old.release()
-        }
-        val instance = WebTab(activity, space, tab.id, browser, actions, ::cache, { previewInset }) {
-            views.remove(tab.id)?.release()
-            generation++
-        }
+        while (views.size >= viewLimit) freeze(views.values.first())
+        val instance = WebTab(activity, space, tab.id, browser, actions, ::cache, { previewInset },
+            crashed = { didCrash -> rendererGone(tab.id, didCrash) },
+            progress = { value ->
+                if (value == null) progress.remove(tab.id) else progress[tab.id] = value
+            },
+        )
+        // The last renderer may have exited while the whole app was stopped.
+        if (views.isEmpty() && foreground) instance.view.resumeTimers()
         views[tab.id] = instance
+        updateActivity(tab)
         val saved = frozen.remove(tab.id)
         if (saved == null || instance.view.restoreState(saved) == null) {
             instance.view.loadUrl(tab.page.url)
@@ -134,8 +223,37 @@ internal class WebContent(
         return instance
     }
 
+    private fun rendererGone(id: Long, didCrash: Boolean) {
+        val previous = lastCrash[id]
+        discard(id)
+        val current = browser.state.value.current
+        if (current.id != id || current.page.url == START) return
+        actions.exitFullscreen()
+        val now = SystemClock.elapsedRealtime()
+        val repeat = previous != null && now - previous < 15_000
+        android.util.Log.w("MugiWebView", "Renderer lost: crash=$didCrash foreground=$foreground repeat=$repeat")
+        if (repeat) {
+            browser.interruptPage(id)
+        } else {
+            lastCrash[id] = now
+            generation++
+        }
+    }
+
     override fun navigate(id: Long, action: Action) {
-        val view = views[id]?.view ?: return
+        val view = views[id]?.view
+        if (action == Action.Reload) {
+            val now = SystemClock.elapsedRealtime()
+            val previous = lastReload
+            if (view == null || previous != null && previous.first == id && now - previous.second < 5000) {
+                lastReload = null
+                discard(id)
+                generation++
+                return
+            }
+            lastReload = id to now
+        } else lastReload = null
+        if (view == null) return
         when (action) {
             is Action.Go -> view.loadUrl(action.url)
             Action.Back -> view.goBack()
@@ -173,6 +291,18 @@ internal class WebContent(
             }
             return
         }
+        if (tab.load == PageLoad.INTERRUPTED) {
+            Column(modifier.background(palette.paper), verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                BasicText("网页多次停止响应", style = TextStyle(palette.ink, 18.sp))
+                Spacer(Modifier.height(16.dp))
+                BasicText("重新加载", Modifier.clickable { browser.dispatch(Action.Reload) }.padding(16.dp),
+                    style = TextStyle(palette.ink, 16.sp))
+            }
+            return
+        }
+        // Do not spin up a replacement renderer until the Activity is visible again.
+        if (!foreground && tab.id !in views) return
         key(state.spaceId, generation) {
             AndroidView(
                 // Keep the underlay at its normal size while WebChromeClient owns fullscreen.

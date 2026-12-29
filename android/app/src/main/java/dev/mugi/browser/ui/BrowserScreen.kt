@@ -94,7 +94,6 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
-import kotlin.math.sign
 
 private enum class Panel { SPACE, ADDRESS, MORE }
 
@@ -297,7 +296,14 @@ internal fun BrowserScreen(
     var managerOpen by remember { mutableStateOf(false) }
     var managerShown by remember { mutableStateOf(false) }
     var switching by remember { mutableStateOf(false) }
-    var compact by remember { mutableStateOf(false) }
+    val web = content.usesWebView(current)
+    val autoHide = web && settings.immersive
+    // Keep the address visible briefly when the same tab leaves its start page.
+    var compact by remember(current.id, settings.immersive) { mutableStateOf(autoHide) }
+    LaunchedEffect(home) {
+        if (home) compact = false
+        else if (panel == Panel.SPACE) panel = null
+    }
     var query by remember { mutableStateOf(TextFieldValue("")) }
     var peek by remember { mutableStateOf<String?>(null) }
     var pendingTransition by remember { mutableStateOf<TransitionFrom?>(null) }
@@ -370,13 +376,6 @@ internal fun BrowserScreen(
         controller.isAppearanceLightNavigationBars = !effectiveBarDark
     }
 
-    // Reset compact mode on tab / URL change or when immersive disabled
-    LaunchedEffect(current.id, url) {
-        compact = false
-    }
-    LaunchedEffect(settings.immersive) {
-        if (!settings.immersive) compact = false
-    }
     LaunchedEffect(settings.left) {
         if (dodge == null) keysLeft = settings.left
     }
@@ -388,7 +387,6 @@ internal fun BrowserScreen(
     val addressFocus = remember { FocusRequester() }
     val spaceSlidePick = remember { SlidePickController() }
     val moreSlidePick = remember { SlidePickController() }
-    val scrollRun = remember { floatArrayOf(0f) }
 
     LaunchedEffect(switching) {
         dimSwitch.fade(if (switching) 0.68f else 0f, ms = 140)
@@ -554,16 +552,18 @@ internal fun BrowserScreen(
                 )
                 measured.size.width / density.density
             }
-            val addrMax = (screenWidthDp - EDGE_DP * 2f - KEY_DP * 3f - GAP_DP * 2f - 6f).coerceAtLeast(48f)
-            val addrW = clamp(labelWidthDp + 38f, minOf(80f, addrMax), addrMax)
-            val startLeft = if (atHeader && keysLeft) {
-                screenWidthDp - EDGE_DP - KEY_DP
-            } else if (keysLeft) {
-                screenWidthDp - EDGE_DP - (KEY_DP * 2f + GAP_DP + addrW)
-            } else {
-                EDGE_DP
+            val spaceWidth = if (home) KEY_DP + GAP_DP else 0f
+            val addrMax = (screenWidthDp - EDGE_DP * 2f - KEY_DP * 2f - GAP_DP - spaceWidth - 6f)
+                .coerceAtLeast(48f)
+            val extra = if (home) 0f else 32f
+            val addrW = clamp(labelWidthDp + 38f + extra, minOf(80f + extra, addrMax), addrMax)
+            val startLeft = when {
+                !keysLeft -> EDGE_DP
+                atHeader -> screenWidthDp - EDGE_DP - KEY_DP
+                else -> screenWidthDp - EDGE_DP - spaceWidth - KEY_DP - addrW
             }
-            val moreLeft = startLeft + KEY_DP + GAP_DP + addrW
+            val addressLeft = startLeft + spaceWidth
+            val moreLeft = addressLeft + addrW
             val moreW = 232f
 
             // Address suggestions
@@ -595,13 +595,25 @@ internal fun BrowserScreen(
             val spaceIndicatorY = rememberSpringTo(spaceAt * ROW_DP, Motion.Move, threshold = 0.1f)
             val moreRows = 8 + if (state.closed.isNotEmpty()) 1 else 0
             val saved = state.bookmarks.any { it.url == url }
-            val chromeHidden = switching || dodge != null || (compact && panel == null) || guideHides
+            val webTyping = web && imeVisible && panel == null
+            val dockInset = when {
+                !web -> 0f
+                webTyping -> imeBottomDp - navBottomDp
+                autoHide -> 0f
+                else -> restBottomDp - navBottomDp + KEY_DP + 8f
+            }
+            LaunchedEffect(autoHide, compact, screenTouched, obscured, webTyping, current.id, url) {
+                if (autoHide && webTyping) compact = true
+                if (autoHide && !compact && !screenTouched && !obscured) {
+                    delay(3000)
+                    compact = true
+                }
+            }
+            val canSwipeDock by rememberUpdatedState(autoHide && !obscured)
+            val chromeHidden = webTyping || switching || dodge != null || (compact && panel == null) || guideHides
             val surface = surfacePaletteOf(toneDark)
 
             val pageLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
-            val latestCompact by rememberUpdatedState(compact)
-            val latestScreenH by rememberUpdatedState(screenHeightDp)
-            val latestBottom by rememberUpdatedState(restBottomDp)
 
             Box(
                 modifier = Modifier
@@ -610,12 +622,8 @@ internal fun BrowserScreen(
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             val xDp = down.position.x / density.density
-                            val yDp = down.position.y / density.density
                             pointerXRef.floatValue = xDp
                             screenTouched = true
-                            if (latestCompact && yDp > latestScreenH - (latestBottom + 48f)) {
-                                compact = false
-                            }
                             while (true) {
                                 val ev = awaitPointerEvent(PointerEventPass.Initial)
                                 if (ev.changes.none { it.pressed }) {
@@ -637,33 +645,39 @@ internal fun BrowserScreen(
                     onConsumeTransition = { pendingTransition = null },
                     swipe = swipe,
                     content = content,
-                    onScroll = { yPx, deltaPx, atEnd ->
-                        val yDp = yPx / density.density
-                        if (home) {
-                            homeScroll.floatValue = yDp.coerceAtMost(HOME_ADDRESS_TOP)
-                            compact = false
-                            return@PageStage
-                        }
-                        val dDp = deltaPx / density.density
-                        if (sign(dDp) != sign(scrollRun[0])) scrollRun[0] = 0f
-                        scrollRun[0] += dDp
-                        if (yDp < 16f || atEnd || !settings.immersive) {
-                            compact = false
-                        } else if (scrollRun[0] > 14f) {
-                            compact = true
-                        } else if (scrollRun[0] < -14f) {
-                            compact = false
-                        }
+                    onScroll = { yPx, _, _ ->
+                        if (home) homeScroll.floatValue = (yPx / density.density).coerceAtMost(HOME_ADDRESS_TOP)
                     },
                     onLinkHold = { heldUrl, posInWin ->
                         val localX = (posInWin.x - rootOffsetInWindow.x) / density.density
                         val localY = (posInWin.y - rootOffsetInWindow.y) / density.density
                         linkMenu = LinkMenuState(heldUrl, localX, localY)
                     },
-                    modifier = Modifier.fillMaxSize().zIndex(1f).then(
-                        if (content.usesWebView(current)) Modifier.previewGlass(pageLayer) { content.preview(current) }
-                        else Modifier.glassSource(pageLayer)
-                    ),
+                    modifier = Modifier.fillMaxSize().zIndex(1f).padding(bottom = dockInset.dp)
+                        .pointerInput(current.id, url, autoHide) {
+                            if (!autoHide) return@pointerInput
+                            awaitEachGesture {
+                                val down = awaitFirstDown(false, PointerEventPass.Initial)
+                                if (!canSwipeDock) return@awaitEachGesture
+                                // Observe the page without consuming taps or relying on WebView scrollY.
+                                // Nested chat feeds and pages with no scroll range work the same way.
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    val finger = event.changes.singleOrNull() ?: break
+                                    if (!canSwipeDock || finger.id != down.id) break
+                                    val delta = (finger.position - down.position) / density.density
+                                    val hide = dockSwipe(delta.x, delta.y)
+                                    if (hide != null) {
+                                        compact = hide
+                                        break
+                                    }
+                                    if (!finger.pressed) break
+                                }
+                            }
+                        }.then(
+                            if (web) Modifier.previewGlass(pageLayer) { content.preview(current) }
+                            else Modifier.glassSource(pageLayer)
+                        ),
                 )
 
                 // 2. Switcher Dim Backdrop (z = 15)
@@ -710,7 +724,7 @@ internal fun BrowserScreen(
                 }
 
                 // 5. Space Key + Morph Panel (z = 20 resting, 30 open)
-                CompositionLocalProvider(LocalSlidePick provides spaceSlidePick) {
+                if (home) CompositionLocalProvider(LocalSlidePick provides spaceSlidePick) {
                     Morph(
                         page = pageLayer,
                         screenWidthDp = screenWidthDp,
@@ -858,7 +872,7 @@ internal fun BrowserScreen(
                         val base = viewportHeight - topPadDp - HOME_ADDRESS_TOP - KEY_DP
                         { base + homeScroll.floatValue }
                     } else null,
-                    restLeftDp = if (atHeader) EDGE_DP else startLeft + KEY_DP + GAP_DP,
+                    restLeftDp = if (atHeader) EDGE_DP else addressLeft,
                     restWidthDp = if (atHeader) screenWidthDp - 2f * EDGE_DP else addrW + KEY_DP,
                     openLeftDp = if (showMenu) clamp(moreLeft, EDGE_DP, max(EDGE_DP, screenWidthDp - EDGE_DP - moreW)) else EDGE_DP,
                     openWidthDp = if (showMenu) moreW else (screenWidthDp - EDGE_DP * 2f).coerceAtLeast(220f),
@@ -867,7 +881,7 @@ internal fun BrowserScreen(
                     isOpen = panel == Panel.ADDRESS || panel == Panel.MORE,
                     hidden = chromeHidden,
                     toneDark = toneDark,
-                    hideDelayMs = hideDelayMs(startLeft + KEY_DP + GAP_DP + (addrW + KEY_DP) / 2f),
+                    hideDelayMs = hideDelayMs(addressLeft + (addrW + KEY_DP) / 2f),
                     pointerX = { pointerXRef.floatValue },
                     trigger = { onPressDown, onPressUp ->
                         if (atHeader) {
@@ -909,6 +923,7 @@ internal fun BrowserScreen(
                                 Icon(MugiIcons.Ellipsis, contentDescription = "更多", tint = surface.ink, modifier = Modifier.size(24.dp))
                             }
                         }
+                        if (web && !chromeHidden && panel == null) AddressProgress(content, current)
                     },
                 ) {
                     if (showMenu) {
@@ -1101,7 +1116,7 @@ internal fun BrowserScreen(
                     compact = compact && !switching && panel == null,
                     dir = dir,
                     disabled = panel != null || managerOpen || sheet != null || linkMenu != null,
-                    hidden = managerShown || editing,
+                    hidden = managerShown || editing || webTyping,
                     canRestore = state.closed.isNotEmpty(),
                     doubleTap = settings.doubleTap,
                     pullNew = settings.pullNew,
@@ -1155,7 +1170,7 @@ internal fun BrowserScreen(
                         steps = steps,
                         stepIndex = guideIndex!!,
                         jelly = OffsetDp(jellyX, jellyY),
-                        addr = OffsetDp(startLeft + KEY_DP + GAP_DP + addrW / 2f, jellyY),
+                        addr = OffsetDp(addressLeft + addrW / 2f, jellyY),
                         left = settings.left,
                         toneDark = toneDark,
                         dark = dark,

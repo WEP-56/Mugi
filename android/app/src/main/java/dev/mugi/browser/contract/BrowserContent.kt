@@ -8,6 +8,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 /** One live viewport. Cards and transitions must always use Thumbnail. */
 interface BrowserContent {
     fun usesWebView(tab: Tab): Boolean = false
+    /** Transient WebView progress (0..100). Never persisted with session history. */
+    fun loadingProgress(tab: Tab): Int? = null
     fun preview(tab: Tab): ImageBitmap? = null
     /** Null blocks window capture while controls cover the page. */
     fun setPreviewBottomInset(px: Int?) {}
