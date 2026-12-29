@@ -108,7 +108,7 @@ Mugi 会保留原来的标签，另开一组三栏分屏，用同一个问题打
 <table>
   <tr>
     <td width="42%" valign="top">
-      <img src="docs/Mugi-Android.gif" width="100%" alt="Mugi Android 果冻魔法键、流动地址栏与空间切换演示" title="Mugi for Android" />
+      <img src="docs/Mugi-Android.gif" alt="Mugi Android 果冻魔法键、流动地址栏与空间切换演示" title="Mugi for Android" width="294"/>
     </td>
     <td valign="top">
       <ul>
@@ -125,7 +125,7 @@ Mugi 会保留原来的标签，另开一组三栏分屏，用同一个问题打
 
 最低支持 Android 10（API 29）。下载见 [Android Releases ↗](https://github.com/WEP-56/Mugi/releases?q=android&expanded=true)。详细说明与构建命令见 [android/README.md](android/README.md)。
 
-## 笔记
+## 笔记（仅Windows）
 
 点归档旁的笔记按钮打开文档列表。浏览单个网站时按 `Ctrl + Shift + M` 新建并排笔记，选中网页文字后点「引用」。同一主域名下的标签共享笔记标记。也可独立打开整页笔记。普通空间共用本地文件，无痕窗口不显示笔记。
 

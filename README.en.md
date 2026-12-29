@@ -125,7 +125,7 @@ A separate Kotlin + Jetpack Compose client built on Android System WebView. Firs
 
 Requires Android 10 (API 29) or later. APKs: [Android Releases ↗](https://github.com/WEP-56/Mugi/releases?q=android&expanded=true). Build details: [android/README.md](android/README.md).
 
-## Notes
+## Notes(Only Windows)
 
 Open the notes list next to Archive. On a single webpage press `Ctrl + Shift + M` to start a side note. Select text on the page and click **Quote**. Tabs on the same registrable domain share a notes indicator. Standalone notes can fill the content area. Regular Spaces share local notes. Private windows hide them.
 
