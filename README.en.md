@@ -1,6 +1,6 @@
 <img src="docs/mugi.svg" width="100%" alt="Mugi — Browser for Windows" />
 
-**Native Windows browser**　<code>Rust</code> <code>GPUI</code> <code>WebView2</code>　<sub>In development</sub>　[Latest release ↗](https://github.com/WEP-56/Mugi/releases/latest)　[简体中文](readme.md)
+**Mugi Browser**　<code>Rust · GPUI · WebView2</code> (Windows)　<code>Kotlin · Compose · WebView</code> (Android)　[Releases ↗](https://github.com/WEP-56/Mugi/releases)　[Android ↓](#mugi-android)　[简体中文](readme.md)
 
 Choose **English** on the welcome screen or switch later in **Settings → General → Mugi interface language** (设置 → 常规 → mugi界面语言). This changes the browser interface only. WebView2 keeps its existing language settings.
 
@@ -75,7 +75,7 @@ Adopt Gumi in **Settings → General**. Open a new tab, move your mouse or drag 
 
 ## Download　<samp>WINDOWS · X64</samp>
 
-[GitHub Releases ↗](https://github.com/WEP-56/Mugi/releases/latest)　🐾
+[Windows releases ↗](https://github.com/WEP-56/Mugi/releases?q=windows&expanded=true)　🐾
 
 | File | How to use it |
 | --- | --- |
@@ -101,6 +101,30 @@ To make Mugi your default browser, press <kbd>Ctrl</kbd> + <kbd>,</kbd>, choose 
 | Command bar | Press `Ctrl` + `K` to search tabs, bookmarks and history in the current Space. |
 | Import | Press `Ctrl` + `,` to open Settings, preview bookmarks and history, and import them. |
 
+## Mugi Android　<samp>ANDROID</samp>
+
+A separate Kotlin + Jetpack Compose client built on Android System WebView. First launch runs a short interactive gesture tutorial whose mock data stays isolated from real browsing.
+
+<table>
+  <tr>
+    <td width="42%" valign="top">
+      <img src="docs/Mugi-Android.gif" width="100%" alt="Mugi Android jelly magic key, floating address bar and spaces demo" title="Mugi for Android" />
+    </td>
+    <td valign="top">
+      <ul>
+        <li><strong>Jelly Magic Key</strong> — tap to switch to the most recent tab, drag horizontally with edge cruise, lift upward to close, pull down for a new tab, or hold for the tab manager.</li>
+        <li><strong>Spaces</strong> — independent tabs, bookmarks and history per Space, with separate WebView Profiles where the system WebView supports MULTI_PROFILE.</li>
+        <li><strong>Floating address bar</strong> — sits at the top on the new tab page, floats above the keyboard while typing and merges into the bottom bar while browsing; swipe sideways to go back/forward and pull up to refresh.</li>
+        <li><strong>Bookmark art deck</strong> — 93 bundled art cards plus procedural covers for any other site, with per-Space front-card memory.</li>
+        <li><strong>Default browser & migration</strong> — request the system browser role and open external links directly. Import bookmarks and history from HTML, Google Takeout ZIP, JSON, CSV or text exports. Due to Android's app sandbox, Mugi never pretends to read other browsers' private databases.</li>
+        <li><strong>Independent releases & updates</strong> — Android uses <code>android-v*</code> tags and its own version numbers (starting at <code>v0.1.0</code>). Check for updates in <em>Settings → About Mugi</em>; APKs are SHA-256 verified and installed via the system installer, never silently.</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+Requires Android 10 (API 29) or later. APKs: [Android Releases ↗](https://github.com/WEP-56/Mugi/releases?q=android&expanded=true). Build details: [android/README.md](android/README.md).
+
 ## Notes
 
 Open the notes list next to Archive. On a single webpage press `Ctrl + Shift + M` to start a side note. Select text on the page and click **Quote**. Tabs on the same registrable domain share a notes indicator. Standalone notes can fill the content area. Regular Spaces share local notes. Private windows hide them.
@@ -118,6 +142,13 @@ git clone https://github.com/WEP-56/Mugi.git
 cd Mugi
 cargo build --release --locked
 .\target\release\mugi.exe
+```
+
+Android · JDK 17 · Android SDK 36
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 ```
 
 <details>
@@ -139,4 +170,4 @@ cargo build --release --locked
 
 ---
 
-<sub><a href="LICENSE">MIT License</a>　/　<a href="docs/TODO.md">Roadmap</a>　/　Credits　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">Browser icons</a> · <a href="https://simpleicons.org/">Simple Icons</a> · <a href="docs/LICENSE-LobeHub.txt">LobeHub</a></sub>
+<sub><a href="LICENSE">MIT License</a>　/　<a href="android/README.md">Android docs</a>　/　<a href="https://github.com/WEP-56/Mugi/issues">Issues</a>　/　Credits　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">Browser icons</a> · <a href="https://simpleicons.org/">Simple Icons</a> · <a href="docs/LICENSE-LobeHub.txt">LobeHub</a></sub>

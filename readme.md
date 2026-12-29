@@ -1,6 +1,6 @@
 <img src="docs/mugi.svg" width="100%" alt="Mugi — Browser for Windows" />
 
-**Windows 原生浏览器**　<code>Rust</code> <code>GPUI</code> <code>WebView2</code>　<sub>开发中</sub>　[下载最新版 ↗](https://github.com/WEP-56/Mugi/releases/latest)　[English](README.en.md)
+**Mugi 浏览器**　<code>Rust · GPUI · WebView2</code>（Windows）　<code>Kotlin · Compose · WebView</code>（Android）　[Releases ↗](https://github.com/WEP-56/Mugi/releases)　[Android 专区 ↓](#mugi-android)　[English](README.en.md)
 
 首次引导可选择简体中文或 English。之后也可以在「设置 → 常规 → mugi界面语言」随时切换，不影响 WebView2 的网页语言。
 
@@ -75,7 +75,7 @@ Mugi 会保留原来的标签，另开一组三栏分屏，用同一个问题打
 
 ## 下载　<samp>WINDOWS · X64</samp>
 
-[GitHub Releases ↗](https://github.com/WEP-56/Mugi/releases/latest)　🐾
+[Windows 发布列表 ↗](https://github.com/WEP-56/Mugi/releases?q=windows&expanded=true)　🐾
 
 | 文件 | 用途 |
 | --- | --- |
@@ -101,6 +101,30 @@ Mugi 会保留原来的标签，另开一组三栏分屏，用同一个问题打
 | 命令栏 | `Ctrl` + `K` 搜索当前空间的标签、收藏和历史。 |
 | 迁移 | `Ctrl` + `,` 打开设置，预览并导入书签和历史。 |
 
+## Mugi Android　<samp>ANDROID</samp>
+
+独立的 Kotlin 与 Jetpack Compose 客户端，使用 Android System WebView。首次打开有一分钟交互式手势教学（演示数据与日常浏览完全隔离）。
+
+<table>
+  <tr>
+    <td width="42%" valign="top">
+      <img src="docs/Mugi-Android.gif" width="100%" alt="Mugi Android 果冻魔法键、流动地址栏与空间切换演示" title="Mugi for Android" />
+    </td>
+    <td valign="top">
+      <ul>
+        <li><strong>Jelly 果冻魔法键</strong>：单击切换最近标签，横拖连续选择（支持边缘自动巡航），拖到一半上滑关闭、下拉新建、长按进入标签管理。</li>
+        <li><strong>Space 空间系统</strong>：每个空间拥有独立的书签、历史、标签页；系统 WebView 支持独立 Profile 时，登录状态也彼此隔离。</li>
+        <li><strong>流动地址栏</strong>：新标签页在顶部，输入时移到键盘上方，浏览时融合进底栏；左右拖动前进后退，上拉刷新。</li>
+        <li><strong>艺术书签卡包</strong>：内置 93 张艺术卡面，未收录的网站自动生成专属配色卡面，每个空间记住自己的正面卡片。</li>
+        <li><strong>默认浏览器与数据迁移</strong>：支持申请系统默认浏览器角色、外部链接直接唤起；可从其他浏览器导出的 HTML / Google Takeout ZIP / JSON / CSV 导入书签和历史（沙箱限制下不直接读取其他浏览器私有数据库，也不做虚假的「一键迁移」）。</li>
+        <li><strong>独立版本与检查更新</strong>：Android 使用 <code>android-v*</code> Tag 与独立版本号（首个正式版 <code>v0.1.0</code>），「设置 → 关于 Mugi」中检查更新、校验 SHA-256 后由系统安装器安装，不自动下载安装。</li>
+      </ul>
+    </td>
+  </tr>
+</table>
+
+最低支持 Android 10（API 29）。下载见 [Android Releases ↗](https://github.com/WEP-56/Mugi/releases?q=android&expanded=true)。详细说明与构建命令见 [android/README.md](android/README.md)。
+
 ## 笔记
 
 点归档旁的笔记按钮打开文档列表。浏览单个网站时按 `Ctrl + Shift + M` 新建并排笔记，选中网页文字后点「引用」。同一主域名下的标签共享笔记标记。也可独立打开整页笔记。普通空间共用本地文件，无痕窗口不显示笔记。
@@ -118,6 +142,13 @@ git clone https://github.com/WEP-56/Mugi.git
 cd Mugi
 cargo build --release --locked
 .\target\release\mugi.exe
+```
+
+Android · JDK 17 · Android SDK 36
+
+```powershell
+cd android
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
 ```
 
 <details>
@@ -139,4 +170,4 @@ cargo build --release --locked
 
 ---
 
-<sub><a href="LICENSE">MIT License</a>　/　<a href="docs/TODO.md">开发进度</a>　/　参考与致谢　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">浏览器图标</a> · <a href="https://simpleicons.org/">Simple Icons</a> · <a href="docs/LICENSE-LobeHub.txt">LobeHub</a></sub>
+<sub><a href="LICENSE">MIT License</a>　/　<a href="android/README.md">Android 文档</a>　/　<a href="https://github.com/WEP-56/Mugi/issues">问题反馈</a>　/　参考与致谢　<a href="docs/LICENSE-OpenArc.txt">OpenArc</a> · <a href="docs/LICENSE-ternlet.txt">Ternlet</a> · <a href="assets/browsers/NOTICE.txt">浏览器图标</a> · <a href="https://simpleicons.org/">Simple Icons</a> · <a href="docs/LICENSE-LobeHub.txt">LobeHub</a></sub>
