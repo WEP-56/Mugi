@@ -1,0 +1,1408 @@
+[
+  {
+    "id": "adobe",
+    "name": "Adobe",
+    "domains": [
+      "adobe.com"
+    ],
+    "artwork": "adobe.svg",
+    "background": "#F4EEE9",
+    "foreground": "#301C1B",
+    "secondary": "#6B514D",
+    "category": "design",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.0.0/icons/adobe.svg",
+    "design": "Monumental red A assembled from the original sharply cut brand planes; lower right coarse screen print."
+  },
+  {
+    "id": "aliexpress",
+    "name": "AliExpress",
+    "domains": [
+      "aliexpress.com",
+      "aliexpress.us"
+    ],
+    "artwork": "aliexpress.svg",
+    "background": "#F1DED4",
+    "foreground": "#3C231E",
+    "secondary": "#6F5148",
+    "category": "commerce",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/aliexpress.svg",
+    "design": "暖色套印商品吊牌，完整保留品牌固有标志。"
+  },
+  {
+    "id": "alipay",
+    "name": "Alipay",
+    "domains": [
+      "alipay.com",
+      "alipay.com.cn"
+    ],
+    "artwork": "alipay.svg",
+    "background": "#DCE7ED",
+    "foreground": "#203846",
+    "secondary": "#526874",
+    "category": "finance",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/alipay.svg",
+    "design": "低饱和蓝色大字形圆章与印刷网点。"
+  },
+  {
+    "id": "amazon",
+    "name": "Amazon",
+    "domains": [
+      "amazon.com",
+      "amazon.co.uk",
+      "amazon.co.jp",
+      "amazon.de",
+      "amazon.fr",
+      "amazon.ca",
+      "amazon.com.au",
+      "amazon.cn"
+    ],
+    "artwork": "amazon.svg",
+    "background": "#252C33",
+    "foreground": "#F2ECE1",
+    "secondary": "#B8B5AF",
+    "category": "commerce",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@11.15.0/icons/amazon.svg",
+    "design": "炭蓝底上的老版精确 a 字与购物微笑箭头，微笑以金橙套色如快递印刷。"
+  },
+  {
+    "id": "arxiv",
+    "name": "arXiv",
+    "domains": [
+      "arxiv.org"
+    ],
+    "artwork": "arxiv.svg",
+    "background": "#EAE4DE",
+    "foreground": "#40303A",
+    "secondary": "#735A64",
+    "category": "education",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/arxiv.svg",
+    "design": "放大科研档案的朱红 X，斜向双色几何套印，保留字形的精确曲线。"
+  },
+  {
+    "id": "baidu",
+    "name": "Baidu",
+    "domains": [
+      "baidu.com",
+      "baidu.hk"
+    ],
+    "artwork": "baidu.svg",
+    "background": "#EEECE5",
+    "foreground": "#262C46",
+    "secondary": "#5C6382",
+    "category": "search",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/baidu.svg",
+    "design": "Oversized cobalt paw stamp with negative du and a printed heel."
+  },
+  {
+    "id": "bbc",
+    "name": "BBC",
+    "domains": [
+      "bbc.com",
+      "bbc.co.uk"
+    ],
+    "artwork": "bbc.svg",
+    "background": "#E8E6E1",
+    "foreground": "#242321",
+    "secondary": "#63615C",
+    "category": "news",
+    "source": "https://commons.wikimedia.org/wiki/File:BBC_Logo_2021.svg",
+    "design": "以三块原始 BBC 字标印刷方块作阶梯式阶版，从页面上边至下边贯穿。"
+  },
+  {
+    "id": "behance",
+    "name": "Behance",
+    "domains": [
+      "behance.net"
+    ],
+    "artwork": "behance.svg",
+    "background": "#284EA8",
+    "foreground": "#FFFFFF",
+    "secondary": "#D9E3FF",
+    "category": "design",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/behance.svg",
+    "design": "Graphic Be monogram printed in off-white, backed by a cropped disc of cobalt-on-paper stipple."
+  },
+  {
+    "id": "bilibili",
+    "name": "Bilibili",
+    "domains": [
+      "bilibili.com",
+      "b23.tv"
+    ],
+    "artwork": "bilibili.svg",
+    "background": "#F1DEE4",
+    "foreground": "#34212B",
+    "secondary": "#785260",
+    "category": "video",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/bilibili.svg",
+    "design": "Pink illustrated TV, halftone comic corner and quiet screen-shaped negative space."
+  },
+  {
+    "id": "bing",
+    "name": "Bing",
+    "domains": [
+      "bing.com",
+      "cn.bing.com"
+    ],
+    "artwork": "bing.svg",
+    "background": "#DDEBE8",
+    "foreground": "#203E40",
+    "secondary": "#486668",
+    "category": "search",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/bing-color.svg",
+    "design": "Folded teal ribbon, separated flat ink planes and registered line cuts at the fold."
+  },
+  {
+    "id": "brave",
+    "name": "Brave Search",
+    "domains": [
+      "search.brave.com",
+      "brave.com"
+    ],
+    "artwork": "brave.svg",
+    "background": "#A43C2C",
+    "foreground": "#FFF9EA",
+    "secondary": "#F8D9C8",
+    "category": "search",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/brave.svg",
+    "design": "Cream lion stencil on brick; symmetric bold face, incised engraving at its lower mane."
+  },
+  {
+    "id": "canva",
+    "name": "Canva",
+    "domains": [
+      "canva.com"
+    ],
+    "artwork": "canva.svg",
+    "background": "#DCECE8",
+    "foreground": "#143332",
+    "secondary": "#3E5C59",
+    "category": "design",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.0.0/icons/canva.svg",
+    "design": "Monochrome teal circular letterpress emblem, clipped in the right margin, its bottom edge rendered as screen dots."
+  },
+  {
+    "id": "chatgpt",
+    "name": "ChatGPT",
+    "domains": [
+      "chatgpt.com",
+      "chat.openai.com",
+      "openai.com"
+    ],
+    "artwork": "chatgpt.svg",
+    "background": "#252625",
+    "foreground": "#F6F4EE",
+    "secondary": "#C5C8C3",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openai.svg",
+    "design": "Interlocking warm-white knot, diagonal variable-dot silkscreen from lower right."
+  },
+  {
+    "id": "claude",
+    "name": "Claude",
+    "domains": [
+      "claude.ai",
+      "anthropic.com"
+    ],
+    "artwork": "claude.svg",
+    "background": "#A9543B",
+    "foreground": "#FFF8EB",
+    "secondary": "#FDEFE5",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claude.svg",
+    "design": "Overscale sunburst in off-white ink with lightly porous ray ends."
+  },
+  {
+    "id": "codepen",
+    "name": "CodePen",
+    "domains": [
+      "codepen.io"
+    ],
+    "artwork": "codepen.svg",
+    "background": "#DFE5E8",
+    "foreground": "#25323A",
+    "secondary": "#52636E",
+    "category": "developer",
+    "source": "https://github.com/FortAwesome/Font-Awesome/blob/6.x/svgs/brands/codepen.svg (CC BY 4.0, Fonticons, Inc.)",
+    "design": "Exact open-wire cube magnified into a metal-cut silhouette, alternating two planar ink tones.",
+    "license": "CC BY 4.0",
+    "license_url": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Font Awesome Free brands, Fonticons, Inc. Adapted by enlarging, cropping and applying two-tone print composition."
+  },
+  {
+    "id": "copilot",
+    "name": "Copilot",
+    "domains": [
+      "copilot.microsoft.com"
+    ],
+    "artwork": "copilot.svg",
+    "background": "#EBEEE9",
+    "foreground": "#263632",
+    "secondary": "#506C66",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/copilot-color.svg",
+    "design": "Two folded pastel ink sheets; a subtle dotted arc in the lower fold."
+  },
+  {
+    "id": "coursera",
+    "name": "Coursera",
+    "domains": [
+      "coursera.org"
+    ],
+    "artwork": "coursera.svg",
+    "background": "#E4EAF1",
+    "foreground": "#203955",
+    "secondary": "#526A86",
+    "category": "education",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/coursera.svg",
+    "design": "大号圆弧 C 采用两层冷蓝丝印及两条留白割线，表现现代教学材料几何语言。"
+  },
+  {
+    "id": "csdn",
+    "name": "CSDN",
+    "domains": [
+      "csdn.net",
+      "csdn.com"
+    ],
+    "artwork": "csdn.svg",
+    "background": "#292524",
+    "foreground": "#FFF6E9",
+    "secondary": "#CEBFB2",
+    "category": "community",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/csdn.svg",
+    "design": "深炭印版与 CSDN 品牌形态套印，低饱和红。"
+  },
+  {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "domains": [
+      "deepseek.com",
+      "chat.deepseek.com"
+    ],
+    "artwork": "deepseek.svg",
+    "background": "#192A47",
+    "foreground": "#F1F3FA",
+    "secondary": "#B5C1DE",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/deepseek.svg",
+    "design": "Slate whale silhouette and seabed print screen; eye, belly and tail left intact."
+  },
+  {
+    "id": "discord",
+    "name": "Discord",
+    "domains": [
+      "discord.com",
+      "discord.gg",
+      "discordapp.com"
+    ],
+    "artwork": "discord.svg",
+    "background": "#414B79",
+    "foreground": "#F8F6F2",
+    "secondary": "#C9CEE2",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/discord.svg",
+    "design": "A giant controller silhouette cut in cream ink into a dark indigo dial, with only a fine dot circumference."
+  },
+  {
+    "id": "disneyplus",
+    "name": "Disney+",
+    "domains": [
+      "disneyplus.com"
+    ],
+    "artwork": "disneyplus.svg",
+    "background": "#142C38",
+    "foreground": "#EAE8D8",
+    "secondary": "#ABC8CC",
+    "category": "video",
+    "source": "https://commons.wikimedia.org/wiki/File:Disney%2B_2024_(Print).svg",
+    "design": "The actual print-version wordmark and arc float over a cropped, solid ink crescent and a light screened edge."
+  },
+  {
+    "id": "docker",
+    "name": "Docker",
+    "domains": [
+      "docker.com",
+      "hub.docker.com"
+    ],
+    "artwork": "docker.svg",
+    "background": "#DDE9EA",
+    "foreground": "#173944",
+    "secondary": "#4A6570",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.0.0/icons/docker.svg",
+    "design": "Classic container whale as a two-ink ocean screenprint, stacked modules retained."
+  },
+  {
+    "id": "douban",
+    "name": "Douban",
+    "domains": [
+      "douban.com",
+      "douban.fm"
+    ],
+    "artwork": "douban.svg",
+    "background": "#E3E7D2",
+    "foreground": "#233629",
+    "secondary": "#546954",
+    "category": "community",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/douban.svg",
+    "design": "A bold overscale engraved green character with one folded-leaf color plate and lower screened cut."
+  },
+  {
+    "id": "douyin",
+    "name": "Douyin",
+    "domains": [
+      "douyin.com"
+    ],
+    "artwork": "douyin.svg",
+    "background": "#E9E6DF",
+    "foreground": "#201F20",
+    "secondary": "#5A5653",
+    "category": "social",
+    "source": "https://lf3-static.bytednsdoc.com/obj/eden-cn/ulkphgeh7nuvspognuhbo/douyin_web/img/images/logo-horizontal.svg",
+    "design": "Authentic musical-note shape with offset two-ink print registers, a dramatic cut paper slant and compact rhythm marks."
+  },
+  {
+    "id": "dribbble",
+    "name": "Dribbble",
+    "domains": [
+      "dribbble.com"
+    ],
+    "artwork": "dribbble.svg",
+    "background": "#F1DDE2",
+    "foreground": "#452631",
+    "secondary": "#714655",
+    "category": "design",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/dribbble.svg",
+    "design": "Monochrome raspberry basketball woodcut, cropped at right/bottom with a comic print halftone."
+  },
+  {
+    "id": "dropbox",
+    "name": "Dropbox",
+    "domains": [
+      "dropbox.com",
+      "dropboxusercontent.com"
+    ],
+    "artwork": "dropbox.svg",
+    "background": "#182D3C",
+    "foreground": "#FFFFFF",
+    "secondary": "#C9DBE7",
+    "category": "cloud",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/dropbox.svg",
+    "design": "White and blue lozenge block print. Large geometric projection with alternate ink on lower planes."
+  },
+  {
+    "id": "duckduckgo",
+    "name": "DuckDuckGo",
+    "domains": [
+      "duckduckgo.com"
+    ],
+    "artwork": "duckduckgo.svg",
+    "background": "#F0D7C0",
+    "foreground": "#392D27",
+    "secondary": "#785142",
+    "category": "search",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/duckduckgo.svg",
+    "design": "Round vermilion stamp; negative duck portrait and screenprinted outer circle."
+  },
+  {
+    "id": "ebay",
+    "name": "eBay",
+    "domains": [
+      "ebay.com",
+      "ebay.co.uk",
+      "ebay.de",
+      "ebay.ca",
+      "ebay.com.au"
+    ],
+    "artwork": "ebay.svg",
+    "background": "#EDEAE3",
+    "foreground": "#403B33",
+    "secondary": "#6E685C",
+    "category": "commerce",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/ebay.svg",
+    "design": "保留原标志的经典四色字形，底部四色商品吊牌色条从卡面出血。"
+  },
+  {
+    "id": "epicgames",
+    "name": "Epic Games",
+    "domains": [
+      "epicgames.com"
+    ],
+    "artwork": "epicgames.svg",
+    "background": "#EBE5D9",
+    "foreground": "#22231F",
+    "secondary": "#5F5B51",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/epicgames.svg",
+    "design": "Oversized inked shield badge on a diagonal kraft plate, with screen-print crumbling near its tip."
+  },
+  {
+    "id": "facebook",
+    "name": "Facebook",
+    "domains": [
+      "facebook.com",
+      "fb.com",
+      "fb.watch",
+      "messenger.com"
+    ],
+    "artwork": "facebook.svg",
+    "background": "#DFE8EF",
+    "foreground": "#192B43",
+    "secondary": "#435D78",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/facebook.svg",
+    "design": "The original lowercase f appears in a monumental blue lithograph disk, with a narrow linear-print corner."
+  },
+  {
+    "id": "figma",
+    "name": "Figma",
+    "domains": [
+      "figma.com"
+    ],
+    "artwork": "figma.svg",
+    "background": "#E8E7E3",
+    "foreground": "#191919",
+    "secondary": "#51514F",
+    "category": "design",
+    "source": "https://icon-sets.iconify.design/logos/figma/",
+    "design": "Five-color geometric print composition: full mark set into a large off-white semicircular field."
+  },
+  {
+    "id": "gemini",
+    "name": "Gemini",
+    "domains": [
+      "gemini.google.com",
+      "aistudio.google.com",
+      "bard.google.com"
+    ],
+    "artwork": "gemini.svg",
+    "background": "#F1EEE7",
+    "foreground": "#282B35",
+    "secondary": "#676A74",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/gemini.svg",
+    "design": "Four quiet flat ink plates converge inside a precise four-point star."
+  },
+  {
+    "id": "gitee",
+    "name": "Gitee",
+    "domains": [
+      "gitee.com"
+    ],
+    "artwork": "gitee.svg",
+    "background": "#F0DAD5",
+    "foreground": "#321D20",
+    "secondary": "#72504D",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/gitee.svg",
+    "design": "暗朱砂大比例圆章，右缘网点破版。"
+  },
+  {
+    "id": "github",
+    "name": "GitHub",
+    "domains": [
+      "github.com",
+      "gist.github.com"
+    ],
+    "artwork": "github.svg",
+    "background": "#202020",
+    "foreground": "#FFFFFF",
+    "secondary": "#C5C5C5",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/github.svg",
+    "design": "Oversized Octocat silhouette; diagonal variable-size screenprint dots, with tail and ears kept legible."
+  },
+  {
+    "id": "gitlab",
+    "name": "GitLab",
+    "domains": [
+      "gitlab.com"
+    ],
+    "artwork": "gitlab.svg",
+    "background": "#F1E7DB",
+    "foreground": "#302623",
+    "secondary": "#665048",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/gitlab.svg",
+    "design": "Faceted tanuki stamp with two-color diagonal screenprint engraving."
+  },
+  {
+    "id": "gmail",
+    "name": "Gmail",
+    "domains": [
+      "gmail.com",
+      "mail.google.com"
+    ],
+    "artwork": "gmail.svg",
+    "background": "#F8F5EE",
+    "foreground": "#262727",
+    "secondary": "#62605B",
+    "category": "email",
+    "source": "https://icon-sets.iconify.design/logos/google-gmail-2020/",
+    "design": "Authentic multicolor M at massive scale; restrained lower paper-colored envelope fold."
+  },
+  {
+    "id": "google",
+    "name": "Google",
+    "domains": [
+      "google.com",
+      "google.co.jp",
+      "google.co.uk",
+      "google.de",
+      "google.fr",
+      "google.com.hk",
+      "google.ca",
+      "google.com.au"
+    ],
+    "artwork": "google.svg",
+    "background": "#F2EFE7",
+    "foreground": "#252824",
+    "secondary": "#616E62",
+    "category": "search",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/google-color.svg",
+    "design": "Four-color lithographic G; muted archival ink and dot cutting on lower arc."
+  },
+  {
+    "id": "google-drive",
+    "name": "Google Drive",
+    "domains": [
+      "drive.google.com"
+    ],
+    "artwork": "google-drive.svg",
+    "background": "#F5F3EB",
+    "foreground": "#292925",
+    "secondary": "#5B5A52",
+    "category": "cloud",
+    "source": "https://icon-sets.iconify.design/logos/google-drive-2020/",
+    "design": "Authentic iconic ribbon triangle in its full classic colors, enlarged to fill the right field."
+  },
+  {
+    "id": "google-maps",
+    "name": "Google Maps",
+    "domains": [
+      "maps.google.com"
+    ],
+    "artwork": "google-maps.svg",
+    "background": "#E2E9D9",
+    "foreground": "#172821",
+    "secondary": "#4F6453",
+    "category": "maps",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/googlemaps.svg",
+    "design": "绿版丝印地图符号，等距地形线与巨型裁切地点图针。",
+    "url_prefixes": [
+      "https://www.google.com/maps",
+      "https://google.com/maps"
+    ]
+  },
+  {
+    "id": "google-photos",
+    "name": "Google Photos",
+    "domains": [
+      "photos.google.com"
+    ],
+    "artwork": "google-photos.svg",
+    "background": "#F5F0E4",
+    "foreground": "#27251F",
+    "secondary": "#635D50",
+    "category": "cloud",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/googlephotos.svg",
+    "design": "暖纸色单墨风车，右半印刷网点套印。"
+  },
+  {
+    "id": "google-translate",
+    "name": "Google Translate",
+    "domains": [
+      "translate.google.com",
+      "translate.google.cn"
+    ],
+    "artwork": "google-translate.svg",
+    "background": "#E8ECF1",
+    "foreground": "#172635",
+    "secondary": "#52606E",
+    "category": "tools",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/googletranslate.svg",
+    "design": "蓝墨版翻译标志，套印方形与右上折角。"
+  },
+  {
+    "id": "grok",
+    "name": "Grok",
+    "domains": [
+      "grok.com",
+      "x.ai"
+    ],
+    "artwork": "grok.svg",
+    "background": "#202123",
+    "foreground": "#F8F7F2",
+    "secondary": "#C2C3BD",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/grok.svg",
+    "design": "High-contrast orbital glyph and dramatic diagonal cut, white print ink."
+  },
+  {
+    "id": "hackernews",
+    "name": "Hacker News",
+    "domains": [
+      "news.ycombinator.com"
+    ],
+    "artwork": "hackernews.svg",
+    "background": "#F8EBDD",
+    "foreground": "#2A2723",
+    "secondary": "#665A50",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/ycombinator.svg",
+    "design": "Newspaper-style oversized orange YC tile; Y negative space dominates, with small press-dot tail."
+  },
+  {
+    "id": "huggingface",
+    "name": "Hugging Face",
+    "domains": [
+      "huggingface.co"
+    ],
+    "artwork": "huggingface.svg",
+    "background": "#F2DD91",
+    "foreground": "#362B1A",
+    "secondary": "#715E37",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/huggingface.svg",
+    "design": "Playful oversized hugging face in one dark stamp, amber second ink and restrained edge stipple."
+  },
+  {
+    "id": "icloud",
+    "name": "iCloud",
+    "domains": [
+      "icloud.com",
+      "icloud.com.cn"
+    ],
+    "artwork": "icloud.svg",
+    "background": "#DFE9F1",
+    "foreground": "#1A3346",
+    "secondary": "#4E6474",
+    "category": "cloud",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/icloud.svg",
+    "design": "雾蓝云轮廓与底部淡色印刷点，静态扁平。"
+  },
+  {
+    "id": "instagram",
+    "name": "Instagram",
+    "domains": [
+      "instagram.com"
+    ],
+    "artwork": "instagram.svg",
+    "background": "#F1E4DF",
+    "foreground": "#33252A",
+    "secondary": "#75565D",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/instagram.svg",
+    "design": "An enlarged photographic camera stamp printed in faded rose ink and clay, with an aperture-ring motif inside the lens."
+  },
+  {
+    "id": "iqiyi",
+    "name": "iQIYI",
+    "domains": [
+      "iqiyi.com",
+      "iq.com"
+    ],
+    "artwork": "iqiyi.svg",
+    "background": "#DFE8D2",
+    "foreground": "#1D3026",
+    "secondary": "#516A55",
+    "category": "video",
+    "source": "https://commons.wikimedia.org/wiki/File:IQIYI_logo_(2022).svg; https://www.iqiyi.com/common/biaozhiguifan.html",
+    "design": "Oversized green TV outline framing the original English portion of the 2022 mark; offset scan-register lines below."
+  },
+  {
+    "id": "itchio",
+    "name": "itch.io",
+    "domains": [
+      "itch.io"
+    ],
+    "artwork": "itchio.svg",
+    "background": "#F1DDDA",
+    "foreground": "#381F23",
+    "secondary": "#83545B",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/itchdotio.svg",
+    "design": "Vintage red storefront stencil with a cropped diagonal paper-color field and fine ink-screen lower edge."
+  },
+  {
+    "id": "jd",
+    "name": "JD.com",
+    "domains": [
+      "jd.com",
+      "jd.hk",
+      "jdworldwide.com"
+    ],
+    "artwork": "jd.svg",
+    "background": "#B82E37",
+    "foreground": "#F9F3EA",
+    "secondary": "#F2DDDB",
+    "category": "commerce",
+    "source": "https://www.jd.com/favicon.ico (official favicon; stylized vector redraw)",
+    "design": "官方 Joy 白色小狗的简化平面剪影；红底、黑墨五官，巨大正视像延伸至底边。"
+  },
+  {
+    "id": "juejin",
+    "name": "Juejin",
+    "domains": [
+      "juejin.cn",
+      "juejin.im"
+    ],
+    "artwork": "juejin.svg",
+    "background": "#E1E7EB",
+    "foreground": "#19334B",
+    "secondary": "#50697B",
+    "category": "community",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/juejin.svg",
+    "design": "蓝灰大比例堆叠菱形，重复轮廓和负空间。"
+  },
+  {
+    "id": "khanacademy",
+    "name": "Khan Academy",
+    "domains": [
+      "khanacademy.org"
+    ],
+    "artwork": "khanacademy.svg",
+    "background": "#DDE8E2",
+    "foreground": "#24493D",
+    "secondary": "#4C6C5F",
+    "category": "education",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/khanacademy.svg",
+    "design": "植物与六边形学院徽章的巨幅青绿套版，底部右侧刻线像树叶脉络。"
+  },
+  {
+    "id": "linuxdo",
+    "name": "Linux.do",
+    "domains": [
+      "linux.do"
+    ],
+    "artwork": "linuxdo.svg",
+    "background": "#F0F0F0",
+    "foreground": "#1C1C1E",
+    "secondary": "#535356",
+    "category": "developer",
+    "source": "https://github.com/user-attachments/files/18995841/linuxdo-logo-sketch.zip (community source: https://linux.do/t/topic/120845)",
+    "design": "Three-part sunrise emblem, original Sketch geometry and semantic black/white/yellow preserved."
+  },
+  {
+    "id": "mdn",
+    "name": "MDN Web Docs",
+    "domains": [
+      "developer.mozilla.org",
+      "mdn.dev"
+    ],
+    "artwork": "mdn.svg",
+    "background": "#E6E6EA",
+    "foreground": "#24222A",
+    "secondary": "#585963",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/mdnwebdocs.svg",
+    "design": "Native diagonal-band mark magnified into a typographic stencil, two charcoal inks."
+  },
+  {
+    "id": "medium",
+    "name": "Medium",
+    "domains": [
+      "medium.com"
+    ],
+    "artwork": "medium.svg",
+    "background": "#E8EDE4",
+    "foreground": "#202C27",
+    "secondary": "#556A60",
+    "category": "news",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@11.15.0/icons/medium.svg",
+    "design": "经典三点标记按原始节奏放大，以森林墨色、青灰双色网版切分圆形。"
+  },
+  {
+    "id": "microsoft365",
+    "name": "Microsoft 365",
+    "domains": [
+      "microsoft365.com",
+      "office.com",
+      "office365.com",
+      "m365.cloud.microsoft"
+    ],
+    "artwork": "microsoft365.svg",
+    "background": "#F4E9DC",
+    "foreground": "#2F211B",
+    "secondary": "#5E493E",
+    "category": "productivity",
+    "source": "https://github.com/simple-icons/simple-icons/blob/9.21.0/icons/microsoftoffice.svg",
+    "design": "Heritage Microsoft Office ribbon in brick and burnt orange, industrial registration as flat overprint."
+  },
+  {
+    "id": "netease-cloud-music",
+    "name": "NetEase Cloud Music",
+    "domains": [
+      "music.163.com",
+      "music.126.net"
+    ],
+    "artwork": "netease-cloud-music.svg",
+    "background": "#F1DDDA",
+    "foreground": "#44252A",
+    "secondary": "#875558",
+    "category": "music",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/neteasecloudmusic.svg",
+    "design": "A crimson spiral note stamped into a warm rose paper, with an intentionally incomplete etched circular register."
+  },
+  {
+    "id": "netflix",
+    "name": "Netflix",
+    "domains": [
+      "netflix.com"
+    ],
+    "artwork": "netflix.svg",
+    "background": "#28191B",
+    "foreground": "#E9DDCF",
+    "secondary": "#C9AFAB",
+    "category": "video",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/netflix.svg",
+    "design": "The tall red N becomes a dramatic oversized diagonal cinema print with controlled halftone on its trailing lower section."
+  },
+  {
+    "id": "newyorktimes",
+    "name": "The New York Times",
+    "domains": [
+      "nytimes.com"
+    ],
+    "artwork": "newyorktimes.svg",
+    "background": "#EAE4D8",
+    "foreground": "#201F1D",
+    "secondary": "#686359",
+    "category": "news",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/newyorktimes.svg",
+    "design": "黑体花体 T 做成报纸木刻印章，保留整体书法轮廓，右下交错细刻线。"
+  },
+  {
+    "id": "nintendo",
+    "name": "Nintendo",
+    "domains": [
+      "nintendo.com",
+      "nintendo.co.jp",
+      "nintendo.co.uk"
+    ],
+    "artwork": "nintendo.svg",
+    "background": "#A52529",
+    "foreground": "#FFF0E1",
+    "secondary": "#F2C5BD",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/nintendo.svg; https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/nintendoswitch.svg",
+    "design": "Enlarged matching Switch controller halves beneath the authentic Nintendo capsule wordmark."
+  },
+  {
+    "id": "notion",
+    "name": "Notion",
+    "domains": [
+      "notion.so",
+      "notion.site"
+    ],
+    "artwork": "notion.svg",
+    "background": "#F4F0E7",
+    "foreground": "#22211F",
+    "secondary": "#59544C",
+    "category": "productivity",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/notion.svg",
+    "design": "Oversized block-printed N cube, with coarse half-tone at the clipped outside edge."
+  },
+  {
+    "id": "npm",
+    "name": "npm",
+    "domains": [
+      "npmjs.com",
+      "npmjs.org"
+    ],
+    "artwork": "npm.svg",
+    "background": "#F1DFDA",
+    "foreground": "#402424",
+    "secondary": "#755354",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/npm.svg",
+    "design": "Graphic offset ink block with authentic negative n, cut parallel rules in the trailing red plane."
+  },
+  {
+    "id": "obsidian",
+    "name": "Obsidian",
+    "domains": [
+      "obsidian.md",
+      "publish.obsidian.md"
+    ],
+    "artwork": "obsidian.svg",
+    "background": "#2D273D",
+    "foreground": "#F6F1FF",
+    "secondary": "#C8BBDC",
+    "category": "productivity",
+    "source": "https://icon-sets.iconify.design/logos/obsidian-icon/",
+    "design": "Faceted gemstone rendered in two lavender inks on deep plum; source gradient and shadow removed."
+  },
+  {
+    "id": "onedrive",
+    "name": "OneDrive",
+    "domains": [
+      "onedrive.live.com",
+      "onedrive.com",
+      "1drv.ms",
+      "onedrive.office.com"
+    ],
+    "artwork": "onedrive.svg",
+    "background": "#DFEAF1",
+    "foreground": "#213C4D",
+    "secondary": "#455F6E",
+    "category": "cloud",
+    "source": "https://icon-sets.iconify.design/logos/microsoft-onedrive/",
+    "design": "Large flat two-ink cloud, with a low-horizon composition and natural edge bleed."
+  },
+  {
+    "id": "openrouter",
+    "name": "OpenRouter",
+    "domains": [
+      "openrouter.ai"
+    ],
+    "artwork": "openrouter.svg",
+    "background": "#262B24",
+    "foreground": "#F2F3E8",
+    "secondary": "#C7CCB5",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openrouter.svg",
+    "design": "Oversized connected routing node, olive-lime ink and parallel terminal cuts."
+  },
+  {
+    "id": "outlook",
+    "name": "Outlook",
+    "domains": [
+      "outlook.com",
+      "outlook.live.com",
+      "outlook.office.com",
+      "outlook.office365.com",
+      "hotmail.com"
+    ],
+    "artwork": "outlook.svg",
+    "background": "#DDEAF2",
+    "foreground": "#153140",
+    "secondary": "#405E6E",
+    "category": "email",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.0.0/icons/microsoftoutlook.svg",
+    "design": "Deep blue monogram and envelope symbol. The folded-envelope corner is expressed with flat lighter ink."
+  },
+  {
+    "id": "perplexity",
+    "name": "Perplexity",
+    "domains": [
+      "perplexity.ai"
+    ],
+    "artwork": "perplexity.svg",
+    "background": "#DFE9E4",
+    "foreground": "#263C38",
+    "secondary": "#4C645F",
+    "category": "ai",
+    "source": "https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/perplexity.svg",
+    "design": "Architectural book monogram with a precisely cut lower diagonal engraving."
+  },
+  {
+    "id": "pinterest",
+    "name": "Pinterest",
+    "domains": [
+      "pinterest.com",
+      "pin.it"
+    ],
+    "artwork": "pinterest.svg",
+    "background": "#F1DEDB",
+    "foreground": "#381B1D",
+    "secondary": "#745050",
+    "category": "design",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/pinterest.svg",
+    "design": "旧红印章风，环形压印及 P 轮廓网点。"
+  },
+  {
+    "id": "playstation",
+    "name": "PlayStation",
+    "domains": [
+      "playstation.com",
+      "playstation.net"
+    ],
+    "artwork": "playstation.svg",
+    "background": "#182846",
+    "foreground": "#E8E7DB",
+    "secondary": "#AFBED6",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/playstation.svg; https://www.playstation.com/",
+    "design": "Oversized PS glyph, indigo angular print plate and a low register of the iconic controller shapes."
+  },
+  {
+    "id": "proton-mail",
+    "name": "Proton Mail",
+    "domains": [
+      "proton.me",
+      "mail.proton.me",
+      "protonmail.com"
+    ],
+    "artwork": "proton-mail.svg",
+    "background": "#E7E1ED",
+    "foreground": "#332640",
+    "secondary": "#655470",
+    "category": "email",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/protonmail.svg",
+    "design": "紫灰三角折叠信封，顶部套印折纸结构。"
+  },
+  {
+    "id": "python",
+    "name": "Python",
+    "domains": [
+      "python.org",
+      "pypi.org"
+    ],
+    "artwork": "python.svg",
+    "background": "#EEEADF",
+    "foreground": "#2B333C",
+    "secondary": "#63696B",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/python.svg",
+    "design": "Authentic entwined serpents in two subdued spot colors; short halftone dissolves lower tail."
+  },
+  {
+    "id": "qq-music",
+    "name": "QQ Music",
+    "domains": [
+      "y.qq.com",
+      "c.y.qq.com",
+      "music.qq.com",
+      "u.y.qq.com"
+    ],
+    "artwork": "qq-music.svg",
+    "background": "#F4ECC9",
+    "foreground": "#353722",
+    "secondary": "#676344",
+    "category": "music",
+    "source": "https://en.wikipedia.org/wiki/File:QQ_Music2023.svg",
+    "design": "A giant lemon-yellow record and green musical note, with the far-right half-tone etching; the original 2023 brand silhouette is preserved. Brand artwork source (trademark, not public domain license)."
+  },
+  {
+    "id": "quora",
+    "name": "Quora",
+    "domains": [
+      "quora.com"
+    ],
+    "artwork": "quora.svg",
+    "background": "#F3E8E0",
+    "foreground": "#492D2D",
+    "secondary": "#81605B",
+    "category": "knowledge",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/quora.svg",
+    "design": "酒红色问答字母 Q，右下斜向雕版线条切入丝印实色。"
+  },
+  {
+    "id": "reddit",
+    "name": "Reddit",
+    "domains": [
+      "reddit.com",
+      "redd.it"
+    ],
+    "artwork": "reddit.svg",
+    "background": "#B83C25",
+    "foreground": "#FFF7ED",
+    "secondary": "#FAE5D8",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/reddit.svg",
+    "design": "Snoo is embossed in two inks; the speech-bubble tail leads into a half-tone lower register."
+  },
+  {
+    "id": "reuters",
+    "name": "Reuters",
+    "domains": [
+      "reuters.com"
+    ],
+    "artwork": "reuters.svg",
+    "background": "#F1E5D6",
+    "foreground": "#3C3029",
+    "secondary": "#746258",
+    "category": "news",
+    "source": "https://commons.wikimedia.org/wiki/File:Reuters_Logo.svg",
+    "design": "原版路透社点阵环形标志大比例放大，使用单色陶土橙重现印刷颗粒结构。"
+  },
+  {
+    "id": "rust",
+    "name": "Rust",
+    "domains": [
+      "rust-lang.org",
+      "doc.rust-lang.org",
+      "crates.io"
+    ],
+    "artwork": "rust.svg",
+    "background": "#E8D8C5",
+    "foreground": "#36271F",
+    "secondary": "#6D5142",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/rust.svg",
+    "design": "Casting-stamp gear in deep oxide and terracotta; gear teeth edge crop, R stays intact."
+  },
+  {
+    "id": "soundcloud",
+    "name": "SoundCloud",
+    "domains": [
+      "soundcloud.com",
+      "snd.sc"
+    ],
+    "artwork": "soundcloud.svg",
+    "background": "#F0DED0",
+    "foreground": "#37291F",
+    "secondary": "#785B47",
+    "category": "music",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/soundcloud.svg",
+    "design": "The horizontal waveform and cloud come from the original mark; a cropped circular sonic plate and stippled cloud edge add print weight."
+  },
+  {
+    "id": "spotify",
+    "name": "Spotify",
+    "domains": [
+      "spotify.com",
+      "spotify.link"
+    ],
+    "artwork": "spotify.svg",
+    "background": "#D3E4D1",
+    "foreground": "#22362A",
+    "secondary": "#4D6854",
+    "category": "music",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/spotify.svg",
+    "design": "A cropped dark vinyl disc with fine engraved grooves and a genuine green Spotify center label."
+  },
+  {
+    "id": "stackoverflow",
+    "name": "Stack Overflow",
+    "domains": [
+      "stackoverflow.com",
+      "stackexchange.com",
+      "superuser.com",
+      "serverfault.com"
+    ],
+    "artwork": "stackoverflow.svg",
+    "background": "#EAE7DF",
+    "foreground": "#232323",
+    "secondary": "#5D5A55",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/stackoverflow.svg",
+    "design": "Rising orange bars with cutout charcoal tray; engraving only on bar tips."
+  },
+  {
+    "id": "steam",
+    "name": "Steam",
+    "domains": [
+      "steampowered.com",
+      "steamcommunity.com"
+    ],
+    "artwork": "steam.svg",
+    "background": "#17252E",
+    "foreground": "#E9E8DA",
+    "secondary": "#A7C0C6",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/steam.svg",
+    "design": "Mechanically engraved wheel and oversized Steam linkage silhouette with screened lower edge."
+  },
+  {
+    "id": "taobao",
+    "name": "Taobao",
+    "domains": [
+      "taobao.com"
+    ],
+    "artwork": "taobao.svg",
+    "background": "#F7E7D5",
+    "foreground": "#513528",
+    "secondary": "#7F6251",
+    "category": "commerce",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/taobao.svg",
+    "design": "橘色印章盘面上的官方淘品牌字形，圆面自然延伸至上下右边，东方商业丝印。"
+  },
+  {
+    "id": "telegram",
+    "name": "Telegram",
+    "domains": [
+      "telegram.org",
+      "telegram.me",
+      "t.me"
+    ],
+    "artwork": "telegram.svg",
+    "background": "#E3ECEB",
+    "foreground": "#163A47",
+    "secondary": "#416775",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/telegram.svg",
+    "design": "The authentic paper-plane roundel enters a restrained geometric wake; silkscreen flight lines graze the lower-left of the disc."
+  },
+  {
+    "id": "tiktok",
+    "name": "TikTok",
+    "domains": [
+      "tiktok.com"
+    ],
+    "artwork": "tiktok.svg",
+    "background": "#202226",
+    "foreground": "#F5F3ED",
+    "secondary": "#B5C0C0",
+    "category": "video",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/tiktok.svg",
+    "design": "The music-note mark is overprinted in muted cyan, coral and warm white, like misregistered screen-print ink."
+  },
+  {
+    "id": "trello",
+    "name": "Trello",
+    "domains": [
+      "trello.com"
+    ],
+    "artwork": "trello.svg",
+    "background": "#D9E6F1",
+    "foreground": "#18344F",
+    "secondary": "#496376",
+    "category": "productivity",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/trello.svg",
+    "design": "Original two-column board symbol enlarged as graphic signage; coarse print at right edge."
+  },
+  {
+    "id": "twitch",
+    "name": "Twitch",
+    "domains": [
+      "twitch.tv"
+    ],
+    "artwork": "twitch.svg",
+    "background": "#EAE2F1",
+    "foreground": "#332444",
+    "secondary": "#685583",
+    "category": "live",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/twitch.svg",
+    "design": "A purple angular chat-bubble relief over a geometric broadcast corner with restrained checker pixels."
+  },
+  {
+    "id": "v2ex",
+    "name": "V2EX",
+    "domains": [
+      "v2ex.com"
+    ],
+    "artwork": "v2ex.svg",
+    "background": "#DBE3E3",
+    "foreground": "#183538",
+    "secondary": "#4C6668",
+    "category": "developer",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/v2ex.svg",
+    "design": "Terminal-tag geometry, graphic duotone and fine horizontal scanline cut-outs on right."
+  },
+  {
+    "id": "weibo",
+    "name": "Weibo",
+    "domains": [
+      "weibo.com",
+      "weibo.cn",
+      "s.weibo.com"
+    ],
+    "artwork": "weibo.svg",
+    "background": "#F0D9B4",
+    "foreground": "#6D3226",
+    "secondary": "#855345",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/sinaweibo.svg",
+    "design": "Weibo eye and broadcast arches printed oversize with a circular paper knockout and warm red screen-print texture."
+  },
+  {
+    "id": "wikipedia",
+    "name": "Wikipedia",
+    "domains": [
+      "wikipedia.org"
+    ],
+    "artwork": "wikipedia.svg",
+    "background": "#EDE7D9",
+    "foreground": "#2B2823",
+    "secondary": "#5E594E",
+    "category": "knowledge",
+    "source": "https://commons.wikimedia.org/wiki/File:Wikipedia-logo-v2.svg (Wikimedia Foundation; flattened three-ink adaptation)",
+    "design": "古典纸色上的精确拼图球；将官方球体渐变还原为三色雕版，边缘自然出血。",
+    "license": "CC BY-SA 3.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+    "attribution": "Version 1 by Nohat (concept by Paullusmagnus); Wikimedia Foundation. Adaptation: flat three-ink recoloring, enlargement and crop. Trademark rights remain separate."
+  },
+  {
+    "id": "x",
+    "name": "X",
+    "domains": [
+      "x.com",
+      "twitter.com",
+      "t.co"
+    ],
+    "artwork": "x.svg",
+    "background": "#181818",
+    "foreground": "#F3F2EF",
+    "secondary": "#BFC0BD",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/x.svg",
+    "design": "Monumental X silhouette cut against the canvas, with only a narrow dot-engraved edge."
+  },
+  {
+    "id": "xbox",
+    "name": "Xbox",
+    "domains": [
+      "xbox.com",
+      "xboxlive.com"
+    ],
+    "artwork": "xbox.svg",
+    "background": "#DFE6DB",
+    "foreground": "#172D1F",
+    "secondary": "#4C6553",
+    "category": "gaming",
+    "source": "https://github.com/simple-icons/simple-icons/blob/11.15.0/icons/xbox.svg",
+    "design": "An enlarged green sphere intersects a single cropped orbital frame; screened lower-right facet."
+  },
+  {
+    "id": "xiaohongshu",
+    "name": "Xiaohongshu",
+    "domains": [
+      "xiaohongshu.com",
+      "xhslink.com"
+    ],
+    "artwork": "xiaohongshu.svg",
+    "background": "#F0DAD8",
+    "foreground": "#42262A",
+    "secondary": "#78525A",
+    "category": "social",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/xiaohongshu.svg",
+    "design": "A cropped abstract red book with a cream paper-spine and approved intrinsic Xiaohongshu logotype; no added typography."
+  },
+  {
+    "id": "xiaoyuzhou",
+    "name": "Xiaoyuzhou",
+    "domains": [
+      "xiaoyuzhoufm.com",
+      "xyzfm.space"
+    ],
+    "artwork": "xiaoyuzhou.svg",
+    "background": "#E7EEE8",
+    "foreground": "#203C43",
+    "secondary": "#4E6F73",
+    "category": "podcast",
+    "source": "https://brand.xyzfm.space/; https://static.xyzcdn.net/FpPes_lS-iauZVyii-HyEWi6273n.zip",
+    "design": "Exact planet emblem extracted as the two original vector paths from the official monochrome AI asset, with cropped orbit rings and halftone."
+  },
+  {
+    "id": "youtube",
+    "name": "YouTube",
+    "domains": [
+      "youtube.com",
+      "youtu.be",
+      "youtube-nocookie.com"
+    ],
+    "artwork": "youtube.svg",
+    "background": "#F0D9D5",
+    "foreground": "#271E1D",
+    "secondary": "#6E504D",
+    "category": "video",
+    "source": "https://github.com/simple-icons/simple-icons/blob/16.42.0/icons/youtube.svg",
+    "design": "Oversize coral video screen, with diagonal silkscreen grain cut into the far edge; the original play triangle is untouched."
+  },
+  {
+    "id": "zhihu",
+    "name": "Zhihu",
+    "domains": [
+      "zhihu.com"
+    ],
+    "artwork": "zhihu.svg",
+    "background": "#E5EDF3",
+    "foreground": "#253F59",
+    "secondary": "#576C7C",
+    "category": "knowledge",
+    "source": "https://cdn.jsdelivr.net/npm/simple-icons@16.42.0/icons/zhihu.svg",
+    "design": "巨型蓝色方形知字标以两层靛蓝油墨印刷，下半部分网点淡出。"
+  }
+]

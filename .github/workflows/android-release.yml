@@ -1,0 +1,148 @@
+name: Android release
+
+on:
+  push:
+    tags: ['android-v*']
+  workflow_dispatch:
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@d9d69bd53b82c40a04b07db222e699e178d0a04e # v6.5.0
+
+      - name: Verify tag, versionCode and signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.MUGI_ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.MUGI_ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.MUGI_ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.MUGI_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          is_tag=false
+          version=""
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then
+            is_tag=true
+            tag="${GITHUB_REF_NAME#android-v}"
+            if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Expected tag android-vX.Y.Z, got $GITHUB_REF_NAME" >&2
+              exit 1
+            fi
+            version="$tag"
+          else
+            version=$(grep -E 'versionName\s*=\s*"' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          fi
+          gradle_version=$(grep -E 'versionName\s*=\s*"' android/app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [[ "$version" != "$gradle_version" ]]; then
+            echo "Tag version $version does not match versionName $gradle_version" >&2
+            exit 1
+          fi
+          IFS='.' read -r major minor patch <<< "$version"
+          expected_code=$((major * 10000 + minor * 100 + patch))
+          gradle_code=$(grep -E 'versionCode\s*=\s*[0-9]+' android/app/build.gradle.kts | head -n1 | sed -E 's/.*versionCode\s*=\s*([0-9]+).*/\1/')
+          if [[ "$gradle_code" != "$expected_code" ]]; then
+            echo "versionCode $gradle_code must equal major*10000+minor*100+patch ($expected_code)" >&2
+            exit 1
+          fi
+          for v in KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!v}" ]]; then
+              echo "Missing required GitHub secret for $v" >&2
+              exit 1
+            fi
+          done
+          echo "is_tag=$is_tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+        id: meta
+
+      - name: Decode release keystore into runner temp
+        env:
+          KEYSTORE_B64: ${{ secrets.MUGI_ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/mugi-signing"
+          echo "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/mugi-signing/mugi-release.jks"
+          chmod 600 "$RUNNER_TEMP/mugi-signing/mugi-release.jks"
+          {
+            echo "MUGI_KEYSTORE_FILE=$RUNNER_TEMP/mugi-signing/mugi-release.jks"
+          } >> "$GITHUB_ENV"
+
+      - name: Run unit tests and assemble signed release APK
+        env:
+          MUGI_KEYSTORE_PASSWORD: ${{ secrets.MUGI_ANDROID_STORE_PASSWORD }}
+          MUGI_KEY_ALIAS: ${{ secrets.MUGI_ANDROID_KEY_ALIAS }}
+          MUGI_KEY_PASSWORD: ${{ secrets.MUGI_ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Verify APK signature and package artifacts
+        run: |
+          set -euo pipefail
+          version="${{ steps.meta.outputs.version }}"
+          sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          apksigner=$(find "$sdk/build-tools" -name apksigner -type f | sort -V | tail -n1)
+          aapt2=$(find "$sdk/build-tools" -name aapt2 -type f | sort -V | tail -n1)
+          src_apk="android/app/build/outputs/apk/release/app-release.apk"
+          dist="android/build/dist"
+          mkdir -p "$dist"
+          # Single universal APK: native code is only tiny libandroidx.graphics.path.so (~7-10 KB per ABI).
+          asset="Mugi-v${version}-android-universal.apk"
+          cp "$src_apk" "$dist/$asset"
+          "$apksigner" verify --verbose --print-certs "$dist/$asset"
+          cert_sha=$("$apksigner" verify --print-certs "$dist/$asset" | grep -i 'certificate SHA-256 digest' | head -n1 | awk '{print tolower($NF)}')
+          expected_cert="89b8735b394c13fe2017ae39ad7e42f5d508c4e08a28d868b5261b10dbbf8130"
+          if [[ "$cert_sha" != "$expected_cert" ]]; then
+            echo "Signed with unexpected certificate: $cert_sha" >&2
+            exit 1
+          fi
+          # Verify APK versionName/versionCode and package label via aapt2
+          "$aapt2" dump badging "$dist/$asset" | head -n 2
+          (cd "$dist" && sha256sum "$asset" > SHA256SUMS.txt)
+          cat "$dist/SHA256SUMS.txt"
+          ls -lh "$dist"
+        shell: bash
+
+      - name: Upload build artifacts (workflow_dispatch / audit)
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: Mugi-Android-v${{ steps.meta.outputs.version }}
+          path: |
+            android/build/dist/*.apk
+            android/build/dist/SHA256SUMS.txt
+
+      - name: Publish independent GitHub Release (android-v* tags only)
+        if: ${{ steps.meta.outputs.is_tag == 'true' && startsWith(github.ref, 'refs/tags/android-v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="${{ steps.meta.outputs.version }}"
+          dist="android/build/dist"
+          gh release create "$tag" \
+            "$dist/Mugi-v${version}-android-universal.apk" \
+            "$dist/SHA256SUMS.txt" \
+            --verify-tag \
+            --title "Mugi Android v${version}" \
+            --notes-from-tag \
+            --prerelease=false \
+            --latest=false

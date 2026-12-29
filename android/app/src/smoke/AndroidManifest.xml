@@ -1,0 +1,16 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <application android:label="Mugi Smoke" tools:replace="android:label">
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            tools:node="remove" />
+        <activity android:name=".MainActivity" tools:node="remove" />
+        <activity android:name=".live.SmokeActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -1,0 +1,40 @@
+package dev.mugi.browser.ui
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class AddressDragTest {
+    @Test fun refreshArmsAndCanBeRetracted() {
+        val drag = AddressDrag(true)
+        drag.move(2f, -5f)
+        assertEquals(AddressDrag.Mode.TAP, drag.mode)
+        drag.move(3f, -55f)
+        assertEquals(AddressDrag.Mode.REFRESH, drag.mode)
+        assertFalse(drag.ready)
+        drag.move(4f, -56f)
+        assertTrue(drag.ready)
+        drag.move(80f, -20f)
+        assertFalse(drag.ready)
+        assertEquals(AddressDrag.Mode.REFRESH, drag.mode)
+    }
+
+    @Test fun horizontalSwipeKeepsHistoryEvenWhenFingerCurvesUp() {
+        for (dx in listOf(-12f, 12f)) {
+            val drag = AddressDrag(true)
+            drag.move(dx, -4f)
+            drag.move(dx, -100f)
+            assertEquals(AddressDrag.Mode.HISTORY, drag.mode)
+            assertFalse(drag.ready)
+        }
+    }
+
+    @Test fun downwardDiagonalAndStartPageDragsCannotReloadOrTap() {
+        for ((enabled, x, y) in listOf(Triple(true, 0f, 12f), Triple(true, 14f, -14f), Triple(false, 0f, -12f))) {
+            val drag = AddressDrag(enabled)
+            drag.move(x, y)
+            drag.move(0f, -90f)
+            assertEquals(AddressDrag.Mode.CANCEL, drag.mode)
+            assertFalse(drag.ready)
+        }
+    }
+}

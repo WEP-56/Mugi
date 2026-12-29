@@ -2,6 +2,8 @@ name: Windows release
 
 on:
   push:
+    # Tags starting with 'v' only. Android tags start with 'android-v' and use
+    # android-release.yml; step 1 also enforces the exact semver pattern.
     tags: ['v*']
 
 permissions:
@@ -52,5 +54,8 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $base = "target/dist/Mugi-$tag-windows-x64"
-          [string[]]$options = if ($tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest' }
+          # Keep Windows releases from claiming GitHub's global "latest" once Android
+          # publishes independent releases. Windows updater queries releases?per_page
+          # and filters by v* tag + windows-x64 Setup.exe asset.
+          [string[]]$options = if ($tag.Contains('-')) { '--prerelease', '--latest=false' } else { '--latest=false' }
           gh release create $tag "$base-Setup.exe" "$base-Portable.zip" --verify-tag --title "Mugi $tag" --notes-from-tag @options

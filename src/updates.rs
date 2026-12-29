@@ -4,8 +4,11 @@ use semver::Version;
 use std::{os::windows::process::CommandExt, path::PathBuf, process::Command};
 
 pub const REPO: &str = "https://github.com/WEP-56/Mugi";
-pub const RELEASES: &str = "https://github.com/WEP-56/Mugi/releases/latest";
-const API: &str = "https://api.github.com/repos/WEP-56/Mugi/releases/latest";
+/// Never point Windows at GitHub's `releases/latest`: once Android publishes
+/// stable non-prerelease `android-v*` releases, `releases/latest` can be an
+/// Android release. Query Windows tags explicitly and verify their assets.
+pub const RELEASES: &str = "https://github.com/WEP-56/Mugi/releases?q=windows&expanded=true";
+const LIST_API: &str = "https://api.github.com/repos/WEP-56/Mugi/releases?per_page=30";
 
 // A prerelease build in the release workflow has a suffix only in the Git tag.
 pub fn current() -> &'static str {
@@ -33,19 +36,38 @@ pub fn available(cx: &App) -> bool {
 
 fn compare(local: &str, body: &[u8]) -> Result<State> {
     #[derive(serde::Deserialize)]
+    struct Asset {
+        name: String,
+    }
+    #[derive(serde::Deserialize)]
     struct Release {
         tag_name: String,
         prerelease: bool,
         draft: bool,
+        assets: Vec<Asset>,
     }
-    let release: Release = serde_json::from_slice(body)?;
-    let tag = release.tag_name.trim();
-    let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag))?;
-    ensure!(
-        !release.draft && !release.prerelease && version.pre.is_empty(),
-        "expected a stable release"
-    );
-    Ok(if version.cmp_precedence(&Version::parse(local)?).is_gt() {
+    let releases: Vec<Release> = serde_json::from_slice(body)?;
+    let mut best: Option<Version> = None;
+    for release in releases {
+        let tag = release.tag_name.trim();
+        // Only classic `vX.Y.Z` Windows tags; `android-v*` never matches.
+        let Some(raw) = tag.strip_prefix('v') else { continue };
+        let Ok(version) = Version::parse(raw) else { continue };
+        if release.draft || release.prerelease || !version.pre.is_empty() {
+            continue;
+        }
+        // Require the Windows installer asset so stray tags are never offered.
+        let installer = format!("Mugi-{tag}-windows-x64-Setup.exe");
+        if !release.assets.iter().any(|asset| asset.name == installer) {
+            continue;
+        }
+        if best.as_ref().is_none_or(|b| version.cmp_precedence(b).is_gt()) {
+            best = Some(version);
+        }
+    }
+    let version = best.context("no stable Windows release found")?;
+    let local_version = Version::parse(local)?;
+    Ok(if version.cmp_precedence(&local_version).is_gt() {
         State::Available(version)
     } else {
         State::Current
@@ -72,7 +94,7 @@ fn latest() -> Result<State> {
             "1048576",
             "--user-agent",
             "Mugi-Update-Check",
-            API,
+            LIST_API,
         ])
         .output()?;
     ensure!(
@@ -109,34 +131,58 @@ pub fn check(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn release_json(tag: &str, prerelease: bool, draft: bool, asset: &str) -> String {
+        format!(
+            r#"{{"tag_name":"{tag}","prerelease":{prerelease},"draft":{draft},"assets":[{{"name":"{asset}"}}]}}"#
+        )
+    }
+
     #[test]
     fn compare_stable_tags_by_semantic_version() {
-        let release = br#"{"tag_name":"v0.10.0","draft":false,"prerelease":false}"#;
+        let release =
+            format!("[{}]", release_json("v0.10.0", false, false, "Mugi-v0.10.0-windows-x64-Setup.exe"));
         for local in ["0.9.9", "0.10.0-rc.1"] {
             assert_eq!(
-                compare(local, release).unwrap(),
+                compare(local, release.as_bytes()).unwrap(),
                 State::Available(Version::new(0, 10, 0))
             );
         }
         for local in ["0.10.0", "0.11.0", "1.0.0"] {
-            assert_eq!(compare(local, release).unwrap(), State::Current);
+            assert_eq!(compare(local, release.as_bytes()).unwrap(), State::Current);
         }
+        let other = format!(
+            "[{}]",
+            release_json("v1.0.1", false, false, "Mugi-v1.0.1-windows-x64-Setup.exe")
+        );
         assert_eq!(
-            compare(
-                "1.0.0",
-                br#"{"tag_name":"1.0.1","draft":false,"prerelease":false}"#
-            )
-            .unwrap(),
+            compare("1.0.0", other.as_bytes()).unwrap(),
             State::Available(Version::new(1, 0, 1))
         );
     }
+
+    #[test]
+    fn android_releases_are_never_matched_by_windows() {
+        let body = format!(
+            "[{},{},{}]",
+            release_json("android-v9.0.0", false, false, "Mugi-v9.0.0-android-universal.apk"),
+            release_json("v0.9.0", false, false, "Mugi-v0.9.0-windows-x64-Setup.exe"),
+            release_json("v0.8.0", false, false, "Mugi-v0.8.0-android-universal.apk"),
+        );
+        assert_eq!(
+            compare("0.8.0", body.as_bytes()).unwrap(),
+            State::Available(Version::new(0, 9, 0))
+        );
+        assert!(compare("0.1.0", format!("[{}]", release_json("android-v9.0.0", false, false, "Mugi-v9.0.0-android-universal.apk")).as_bytes()).is_err());
+        assert!(compare("0.1.0", format!("[{}]", release_json("v0.7.0", false, false, "Mugi-v0.7.0-android-universal.apk")).as_bytes()).is_err());
+    }
+
     #[test]
     fn invalid_responses_never_report_up_to_date() {
         for body in [
             r#"{"message":"rate limited"}"#,
-            r#"{"tag_name":"v1.0.0-rc.1","draft":false,"prerelease":true}"#,
-            r#"{"tag_name":"v1.0.0","draft":true,"prerelease":false}"#,
-            r#"{"tag_name":"main","draft":false,"prerelease":false}"#,
+            &format!("[{}]", release_json("v1.0.0-rc.1", true, false, "Mugi-v1.0.0-rc.1-windows-x64-Setup.exe")),
+            &format!("[{}]", release_json("v1.0.0", false, true, "Mugi-v1.0.0-windows-x64-Setup.exe")),
+            &format!("[{}]", release_json("main", false, false, "x")),
         ] {
             assert!(compare("0.1.0", body.as_bytes()).is_err());
         }
