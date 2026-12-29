@@ -102,6 +102,7 @@ internal fun HomeSearch(color: Color, open: () -> Unit) {
 internal class StartActions(
     val settings: () -> Unit, val bookmarks: () -> Unit, val history: () -> Unit,
     val address: () -> Unit, val select: (String) -> Unit,
+    val downloads: () -> Unit = {},
 )
 
 internal val LocalStartActions = staticCompositionLocalOf<StartActions> { error("Missing start page actions") }
@@ -154,9 +155,10 @@ internal fun StartPageView(
             BasicText(state.space.name, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = TextStyle(color = ink, fontSize = 36.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Icon(painterResource(R.drawable.ic_mugi_cat), "Mugi", tint = ink.copy(alpha = .23f),
-                modifier = Modifier.size(21.dp))
-            Box(Modifier.padding(start = 7.dp).size(5.dp).background(Color(0xFFFF693B)))
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = actions.downloads),
+                contentAlignment = Alignment.Center) {
+                Icon(MugiIcons.Download, "下载", tint = ink, modifier = Modifier.size(21.dp))
+            }
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = actions.settings),
                 contentAlignment = Alignment.Center) {
                 Icon(MugiIcons.Settings2, "设置", tint = ink, modifier = Modifier.size(21.dp))

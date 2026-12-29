@@ -95,6 +95,21 @@ internal class WebActions(private val activity: ComponentActivity) {
         exitFullscreen()
     }
 
+    // Lazy: WebActions is constructed as a MainActivity property field before attachBaseContext,
+    // so touching Context services in the constructor would crash with a null base context.
+    private val downloadCenter by lazy { dev.mugi.browser.download.DownloadCenter(activity) }
+    private data class PendingDownload(val url: String, val disposition: String?, val mime: String?, val ua: String?)
+
+    private val notifyPermLauncher = activity.registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        // If user declines notifications, fall back to silent system download (still visible in Mugi downloads page).
+        if (!granted) downloadCenter.notifyOnComplete = false
+        pendingDownload?.let { runDownloadNow(it.url, it.disposition, it.mime, it.ua) }
+        pendingDownload = null
+    }
+    private var pendingDownload: PendingDownload? = null
+
     fun download(raw: String, disposition: String?, mime: String?, ua: String?) {
         if (prompt != null || activity.isFinishing || activity.isDestroyed) return
         val url = Addresses.webUrl(raw)
@@ -104,22 +119,35 @@ internal class WebActions(private val activity: ComponentActivity) {
         }
         val uri = Uri.parse(url)
         val name = URLUtil.guessFileName(url, disposition, mime)
-            .replace(Regex("""[\\/\p{C}]"""), "_").trim(' ', '.').take(80).ifBlank { "download" }
+            .replace(Regex("""[\\/\p{C}]"""), "_").trim(' ', '.').take(100).ifBlank { "download" }
         prompt = AlertDialog.Builder(activity)
             .setTitle("下载文件？")
-            .setMessage("$name\n\n来自 ${uri.scheme}://${uri.authority}")
+            .setMessage("$name\n\n来自 ${uri.scheme}://${uri.authority}\n保存到系统的 Download 文件夹。")
             .setNegativeButton("取消", null)
             .setPositiveButton("下载") { _, _ ->
                 // System downloads only receive the public URL, never WebView profile cookies.
-                val result = runCatching {
-                    val request = DownloadManager.Request(uri)
-                        .setTitle(name)
-                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    if (!ua.isNullOrBlank()) request.addRequestHeader("User-Agent", ua)
-                    activity.getSystemService(DownloadManager::class.java).enqueue(request)
+                // Ask for notification permission on Android 13+ only when user wants notifications.
+                if (android.os.Build.VERSION.SDK_INT >= 33 && downloadCenter.notifyOnComplete && !downloadCenter.canPostNotifications()) {
+                    pendingDownload = PendingDownload(url, disposition, mime, ua)
+                    runCatching { notifyPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
+                        .onFailure {
+                            pendingDownload?.let { p -> runDownloadNow(p.url, p.disposition, p.mime, p.ua) }
+                            pendingDownload = null
+                        }
+                } else {
+                    runDownloadNow(url, disposition, mime, ua)
                 }
-                Toast.makeText(activity, if (result.isSuccess) "已交给系统下载" else "无法开始下载", Toast.LENGTH_SHORT).show()
             }.setOnDismissListener { prompt = null }.show()
+    }
+
+    private fun runDownloadNow(url: String, disposition: String?, mime: String?, ua: String?) {
+        val result = downloadCenter.enqueue(url, disposition, mime, ua)
+        val msg = if (result.isSuccess) {
+            if (downloadCenter.notifyOnComplete && downloadCenter.canPostNotifications()) "已开始下载，完成后会通知你"
+            else "已开始后台下载，可在「下载」页查看进度"
+        } else {
+            "无法开始下载：${result.exceptionOrNull()?.message ?: "网络或存储错误"}"
+        }
+        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
     }
 }

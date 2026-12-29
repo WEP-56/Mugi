@@ -147,10 +147,13 @@ internal class BrowserModel(app: Application) : AndroidViewModel(app) {
 
 class MainActivity : ComponentActivity() {
     private val model by viewModels<BrowserModel>()
-    private val webActions = WebActions(this)
+    private lateinit var webActions: WebActions
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must be created right after super.onCreate(): base context is attached and
+        // lifecycle is still CREATED, so WebActions can register ActivityResult launchers.
+        webActions = WebActions(this)
         enableEdgeToEdge()
         model.handleIntent(intent)
         setContent {

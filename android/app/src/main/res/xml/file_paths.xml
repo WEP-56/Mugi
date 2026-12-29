@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="updates" path="updates/" />
+    <!-- Shared Download folder files can be opened via FileProvider when content:// is not available -->
+    <external-path name="downloads" path="Download/" />
 </paths>

@@ -72,6 +72,7 @@ enum class SheetName(val title: String) {
     SETTINGS("设置"),
     SPACES("空间"),
     MIGRATION("数据迁移"),
+    DOWNLOADS("下载"),
     ABOUT("关于 Mugi"),
 }
 
@@ -799,6 +800,14 @@ private fun SettingsContent(
 
         SectionLabel("浏览与数据", palette)
         Row(
+            modifier = Modifier.fillMaxWidth().height(56.dp).clickable { onOpenSheet(SheetName.DOWNLOADS) }.padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("下载管理", color = palette.ink, fontSize = 18.sp)
+            Icon(MugiIcons.Download, contentDescription = null, tint = palette.mute, modifier = Modifier.size(19.dp))
+        }
+        Row(
             modifier = Modifier.fillMaxWidth().height(56.dp).clickable { onOpenSheet(SheetName.MIGRATION) }.padding(horizontal = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -993,6 +1002,7 @@ internal fun SheetOverlay(
     }
 
     val active = rendered ?: return
+    val contextApp = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val closeX = rememberSpringTo(if (state.settings.left) 20f else screenWidthDp - 68f, Motion.Move, threshold = 0.1f)
 
     Box(
@@ -1046,6 +1056,10 @@ internal fun SheetOverlay(
                     onDispatch = onDispatch,
                 )
                 SheetName.ABOUT -> AboutContent(palette = palette, updater = updater)
+                SheetName.DOWNLOADS -> DownloadsContent(
+                    palette = palette,
+                    center = remember { dev.mugi.browser.download.DownloadCenter(contextApp) },
+                )
                 SheetName.MIGRATION -> {
                     if (isLiveSession) {
                         MigrationContent(

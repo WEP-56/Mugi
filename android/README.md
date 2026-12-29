@@ -20,6 +20,7 @@ adb -s 127.0.0.1:5555 shell am start -W -n dev.mugi.browser.debug/dev.mugi.brows
 - 新建后台标签在首次切换时加载。当前最多保留 5 个活动实例，另保留最近 12 份导航状态和 18 张缩略图。进程重启后从本地恢复标签 URL、顺序、空间、设置及分空间的书签、历史、最近关闭。网页表单、滚动位置和完整前进后退栈不跨进程保证。
 - 日常空间使用系统默认 Profile。额外空间依赖 AndroidX WebKit 的 MULTI_PROFILE 运行时检测。旧内核限制新建空间，避免混用登录信息。移到另一空间后使用目标 Profile 重新加载网址。
 - 设置里的清除操作只移除当前空间的历史与最近关闭。广告过滤使用内置域名列表。系统下载需要用户确认，不传 WebView 的 Cookie，不支持 blob URL 和依赖登录态的下载。
+- 下载使用系统 `DownloadManager` 保存到公共 `Download/` 目录。下载管理页（新标签页右上角下载图标或底栏「更多 → 下载」）可查看进度、取消、重试、打开、分享与删除文件，并管理下载通知。Android 13+ 首次下载需要通知权限时按需申请 `POST_NOTIFICATIONS`；用户拒绝或关闭通知时改用 `VISIBILITY_HIDDEN` 静默下载（依赖普通权限 `DOWNLOAD_WITHOUT_NOTIFICATION`），下载页仍能正常追踪进度。
 
 ## 离线系统交互测试
 

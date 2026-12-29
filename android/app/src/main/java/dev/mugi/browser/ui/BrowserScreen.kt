@@ -492,6 +492,7 @@ internal fun BrowserScreen(
             settings = { sheet = SheetName.SETTINGS },
             bookmarks = { sheet = SheetName.BOOKMARKS },
             history = { sheet = SheetName.HISTORY },
+            downloads = { sheet = SheetName.DOWNLOADS },
             address = { openPanel(Panel.ADDRESS) },
             select = { send(Action.ShowBookmark(space.id, it)) },
         )
@@ -592,7 +593,7 @@ internal fun BrowserScreen(
             val spaceRows = state.spaces.size + if (canAddSpace) 2 else 1
             val spaceAt = state.spaces.indexOfFirst { it.id == state.spaceId }.coerceAtLeast(0)
             val spaceIndicatorY = rememberSpringTo(spaceAt * ROW_DP, Motion.Move, threshold = 0.1f)
-            val moreRows = 7 + if (state.closed.isNotEmpty()) 1 else 0
+            val moreRows = 8 + if (state.closed.isNotEmpty()) 1 else 0
             val saved = state.bookmarks.any { it.url == url }
             val chromeHidden = switching || dodge != null || (compact && panel == null) || guideHides
             val surface = surfacePaletteOf(toneDark)
@@ -922,7 +923,10 @@ internal fun BrowserScreen(
                                 MenuRowItem("more_bookmarks", MugiIcons.Bookmark, "书签", surface) {
                                     act { sheet = SheetName.BOOKMARKS }
                                 }
-                                MenuRowItem("more_import", MugiIcons.Download, "从浏览器迁移", surface) {
+                                MenuRowItem("more_downloads", MugiIcons.Download, "下载", surface) {
+                                    act { sheet = SheetName.DOWNLOADS }
+                                }
+                                MenuRowItem("more_import", MugiIcons.Undo2, "从浏览器迁移", surface) {
                                     act { sheet = SheetName.MIGRATION }
                                 }
                                 MenuRowItem(
