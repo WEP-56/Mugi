@@ -55,4 +55,4 @@
 - [x] debug 使用独立 `.debug` 包名后缀，避免 debug 签名与正式签名互相覆盖冲突
 - [x] 单元测试（36 项全部通过）、Debug/Smoke/Release 构建、apksigner 签名验证、R8 混淆后会话持久化验证、更新解析测试、迁移解析测试、外部链接模拟器测试
 - [x] 提交并推送代码到 `main`
-- [ ] 与用户最终确认版本和发布内容 → 创建并推送 `android-v0.1.0` annotated Tag → 跟进 CI → 验收 Release 并实测新版本升级链路
+- [x] 与用户最终确认版本和发布内容 → 创建并推送 `android-v0.1.0` annotated Tag → 跟进 CI 通过 → 发布正式 Release（`isPrerelease=false`、不抢占全局 `latest`）→ 0.0.9 旧版检查更新下载安装实测跑通
