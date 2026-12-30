@@ -107,6 +107,13 @@ interface Browser {
     val state: StateFlow<BrowserState>
     /** Dispatch on the main thread. UI animation state stays in Compose. */
     fun dispatch(action: Action)
+    fun openInSpace(target: Long, url: String) {
+        val before = state.value
+        if (before.spaceLimit == 1 || before.spaces.none { it.id == target }) return
+        dispatch(Action.SwitchSpace(target))
+        if (state.value.spaceId == target) dispatch(Action.NewTab(url))
+    }
+
     fun resolve(input: String): String?
     fun suggestions(input: String): List<Page>
 }

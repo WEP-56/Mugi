@@ -32,6 +32,7 @@ internal class WebTab(
     private var failed = false
     private var lastVisit: String? = null
     private var touch = Offset.Zero
+    var imageHold: OnImageHold? = null
     var hold: ((String, Offset) -> Unit)? = null
     var scroll: ((Int, Int, Boolean) -> Unit)? = null
     private val mobileUA: String
@@ -60,7 +61,28 @@ internal class WebTab(
         }
         view.setOnLongClickListener {
             val hit = view.hitTestResult
-            val link = hit.extra?.let(Addresses::webUrl)
+            val image = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+            val link = if (hit.type == WebView.HitTestResult.IMAGE_TYPE) null else hit.extra?.let(Addresses::webUrl)
+            if (image && imageHold != null) {
+                val point = touch
+                val url = view.url
+                // Linked images have two distinct targets. The hit test alone can return the href.
+                val handler = android.os.Handler(view.context.mainLooper) { message ->
+                    if (active() && view.url == url) {
+                        val data = message.data
+                        val href = data.getString("url")?.let(Addresses::webUrl) ?: link
+                        val src = data.getString("src")?.let(Addresses::webUrl)
+                            ?: if (hit.type == WebView.HitTestResult.IMAGE_TYPE) hit.extra?.let(Addresses::webUrl) else null
+                        imageHold?.invoke(point, href, HeldImage(src) {
+                            if (active() && url == view.url) view.visibleImage(point) else null
+                        })
+                    }
+                    true
+                }
+                view.requestFocusNodeHref(handler.obtainMessage())
+                return@setOnLongClickListener true
+            }
             if (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE && link != null && hold != null) {
                 hold?.invoke(link, touch)
                 true
@@ -282,6 +304,7 @@ internal class WebTab(
         cancelTitle()
         view.removeCallbacks(preview)
         hold = null
+        imageHold = null
         scroll = null
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.postDelayedDestroy()

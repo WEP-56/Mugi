@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,9 +27,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,12 +57,17 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -271,7 +279,7 @@ fun MagicKey(
     tabs: List<Tab>,
     spaceId: Long,
     toneDark: Boolean,
-    compact: Boolean,
+    dock: SpringFloat,
     dir: Int, // -1 = right-hand (drag left), +1 = left-hand (drag right)
     disabled: Boolean,
     hidden: Boolean,
@@ -310,7 +318,9 @@ fun MagicKey(
     var holding by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
     val dotP = rememberSpringFloat(0f)
-    val small = rememberSpringTo(if (compact) 1f else 0f, Motion.Move, threshold = 0.002f)
+    val pose = remember(dock, dir) {
+        derivedStateOf { JellyPose(dock.value, max(on.value, charge.value).coerceIn(0f, 1f), dir) }
+    }
     val focus = remember { mutableFloatStateOf(0f) }
     val lift = remember { mutableFloatStateOf(0f) }
     val show = rememberSpringFloat(0f)
@@ -709,22 +719,21 @@ fun MagicKey(
             val up = tossCue.value.coerceIn(0f, 1f)
             val down = charge.value.coerceIn(0f, 1f)
             val vertical = max(up, down)
-            val X = headX.value + hx.value + motion.shake.value * 3f
-            val Y = cy + hy.value - up * 22f
-            // The root belongs to the resting key. Only switching hands moves its anchor.
-            val TX = tailX.value
-            val TY = cy
+            val key = pose.value
+            val X = headX.value + key.dx + hx.value + motion.shake.value * 3f
+            val Y = cy + key.dy + hy.value - up * 22f
+            val TX = tailX.value + key.dx
+            val TY = cy + key.dy
             val dx = X - TX
             val dy = Y - TY
             val L = hypot(dx, dy)
             val pr = press.value
             val stretch = clamp(max(max(L / 56f, on.value), vertical), 0f, 1f)
-            val k = small.value * (1f - stretch)
-            val r = mix(24f, mix(25f, 20f, vertical), stretch) * pr * (1f - 0.5f * k)
+            val r = mix(key.radius, mix(25f, 20f, vertical), stretch) * pr
             val s = mix(0f, mix(10f, 5.5f, vertical), (L / 28f).coerceIn(0f, 1f))
 
             headPath.reset()
-            motion.outline(headPath, X * d, Y * d, r * d, stretch, impact.value)
+            motion.outline(headPath, X * d, Y * d, r * d, max(key.small, stretch), impact.value)
             unionPath.set(headPath)
             if (L >= 16f) {
                 stubPath.reset()
@@ -787,7 +796,7 @@ fun MagicKey(
                 unionPath.op(dotPath, Path.Op.UNION)
             }
 
-            jellyPaint.color = keyColor.toArgb()
+            jellyPaint.color = keyColor.copy(alpha = 1f - 0.36f * key.edge).toArgb()
             jellyPaint.setShadowLayer(
                 10f * d,
                 0f,
@@ -805,16 +814,17 @@ fun MagicKey(
                 .size(48.dp)
                 .graphicsLayer {
                     val d = density.density
-                    val X = headX.value + hx.value + motion.shake.value * 3f
-                    val Y = cy + hy.value - 22f * tossCue.value.coerceIn(0f, 1f)
-                    val dx = X - tailX.value
-                    val dy = Y - cy
+                    val key = pose.value
+                    val X = headX.value + key.dx + hx.value + motion.shake.value * 3f
+                    val Y = cy + key.dy + hy.value - 22f * tossCue.value.coerceIn(0f, 1f)
+                    val dx = X - tailX.value - key.dx
+                    val dy = Y - cy - key.dy
                     val L = hypot(dx, dy)
                     val c = charge.value
                     val pr = press.value
                     val stretch = clamp(max(L / 56f, on.value), 0f, 1f)
                     val round = clamp(max(max(stretch, c), (pr - 1f) / 0.28f), 0f, 1f)
-                    val k = small.value * (1f - round)
+                    val k = key.small * (1f - round)
                     val sc = mix(1f, 1.10f, stretch) * pr.coerceAtMost(1.15f)
                     translationX = (X - 24f) * d
                     translationY = (Y - 24f) * d
@@ -880,22 +890,17 @@ fun MagicKey(
         }
 
         // Single continuous pointer target (keyed on Unit so gesture stream NEVER restarts)
-        Box(
-            modifier = Modifier
-                .offset {
-                    IntOffset(
-                        ((cx - 28f) * density.density).roundToInt(),
-                        ((cy - 28f) * density.density).roundToInt(),
-                    )
-                }
-                .size(56.dp)
+        JellyTarget(
+            x = { headX.value },
+            y = cy,
+            pose = pose,
+            input = Modifier
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         if (latestDisabled || latestHidden || g.down) return@awaitEachGesture
                         down.consume()
 
-                        val startPos = down.position
                         val pointerId = down.id
                         g.down = true
                         g.mode = ""
@@ -937,9 +942,11 @@ fun MagicKey(
                                     continue
                                 }
                                 change.consume()
-                                val dPx = change.position - startPos
-                                g.tx = dPx.x / density.density
-                                g.ty = dPx.y / density.density
+                                // The target moves as the ball unfolds. Both positions are
+                                // relative to its current origin, so only count finger travel.
+                                val dPx = change.position - change.previousPosition
+                                g.tx += dPx.x / density.density
+                                g.ty += dPx.y / density.density
                                 val travel = latestDir * g.tx
 
                                 if (g.mode.isEmpty() && hypot(g.tx, g.ty) > 7f) {
@@ -1010,6 +1017,32 @@ fun MagicKey(
                         }
                     }
                 }
+        )
+    }
+}
+
+@Composable
+private fun JellyTarget(x: () -> Float, y: Float, pose: State<JellyPose>, input: Modifier) {
+    // Compose otherwise expands even the clipped half-ball to a 48 dp touch target.
+    val config = LocalViewConfiguration.current
+    val exact = remember(config) {
+        object : ViewConfiguration by config {
+            override val minimumTouchTargetSize = DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides exact) {
+        Box(
+            Modifier.layout { measurable, constraints ->
+                val key = pose.value
+                val side = key.hitSize.dp.roundToPx()
+                val target = measurable.measure(Constraints.fixed(side, side))
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    target.place(
+                        (x() + key.dx).dp.roundToPx() - side / 2,
+                        (y + key.dy).dp.roundToPx() - side / 2,
+                    )
+                }
+            }.systemGestureExclusion().then(input)
         )
     }
 }

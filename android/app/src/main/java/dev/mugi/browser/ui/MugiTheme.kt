@@ -102,6 +102,24 @@ object MugiIcons {
         )
     }
 
+    private fun lineIcon(name: String, data: String) = icon(name) {
+        addPath(
+            pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(data).toNodes(),
+            stroke = SolidColor(Color.Black), strokeLineWidth = 1.85f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+        )
+    }
+
+    val Scan by lazy { lineIcon("Scan", "M3 8V5Q3 3 5 3H8 M16 3H19Q21 3 21 5V8 M21 16V19Q21 21 19 21H16 M8 21H5Q3 21 3 19V16 M4 12H20") }
+    val Find by lazy { lineIcon("Find", "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21") }
+    val Share by lazy { lineIcon("Share", "M12 15V3 M7 8L12 3L17 8 M5 11H4V19Q4 21 6 21H18Q20 21 20 19V11H19") }
+    val Copy by lazy { lineIcon("Copy", "M10 8H19Q21 8 21 10V19Q21 21 19 21H10Q8 21 8 19V10Q8 8 10 8 M4 16Q3 16 3 14V5Q3 3 5 3H14Q16 3 16 4") }
+    val Qr by lazy { lineIcon("Qr", "M3 3H9V9H3Z M15 3H21V9H15Z M3 15H9V21H3Z M14 14H17V17H21V21 M14 19V21 M21 13V13.2") }
+    val Album by lazy { lineIcon("Album", "M5 3H19Q21 3 21 5V19Q21 21 19 21H5Q3 21 3 19V5Q3 3 5 3 M3 17L9 11L14 16L17 13L21 17 M15 8H15.5") }
+    val Monitor by lazy { lineIcon("Monitor", "M4 4H20Q22 4 22 6V15Q22 17 20 17H4Q2 17 2 15V6Q2 4 4 4 M12 17V21 M8 21H16") }
+    val Shield by lazy { lineIcon("Shield", "M12 2L21 6V11Q21 18 12 22Q3 18 3 11V6Z M8.5 12L11 14.5L16 9.5") }
+    val Expand by lazy { lineIcon("Expand", "M9 4H4V9 M15 4H20V9 M20 15V20H15 M9 20H4V15") }
+
     val Plus: ImageVector by lazy {
         icon("Plus") {
             stroke(2f) {

@@ -6,6 +6,8 @@ import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -97,7 +99,8 @@ import kotlin.math.roundToInt
 
 private enum class Panel { SPACE, ADDRESS, MORE }
 
-private data class LinkMenuState(val url: String, val xDp: Float, val yDp: Float)
+private data class LinkMenuState(val url: String?, val xDp: Float, val yDp: Float,
+    val image: dev.mugi.browser.contract.HeldImage? = null)
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -149,7 +152,9 @@ private fun LinkMenuOverlay(
     topPadDp: Float,
     toneDark: Boolean,
     saved: Boolean,
+    otherSpaces: List<dev.mugi.browser.contract.Space>,
     onPick: (String) -> Unit,
+    onSpace: (Long) -> Unit,
     onClose: () -> Unit,
 ) {
     val quiet = LocalQuietMotion.current
@@ -157,10 +162,18 @@ private fun LinkMenuOverlay(
     val surface = surfacePaletteOf(toneDark)
 
     val w = 208f
-    val h = ROW_DP * 3f + 12f
+    var choosingSpace by remember(menu) { mutableStateOf(false) }
+    BackHandler(choosingSpace) { choosingSpace = false }
+    val rows = if (choosingSpace) otherSpaces.size else {
+        val links = if (menu.url == null) 0 else if (otherSpaces.isEmpty()) 5 else 6
+        val images = if (menu.image == null) 0 else if (menu.image.url == null) 4 else 5
+        links + images
+    }
+    val h = minOf(ROW_DP * rows + 12f, (screenHeightDp - topPadDp - 52f).coerceAtLeast(1f))
     val x = clamp(menu.xDp - w / 2f, 12f, max(12f, screenWidthDp - w - 12f))
     val above = menu.yDp - h - 18f > topPadDp + 12f
-    val top = if (above) menu.yDp - h - 18f else menu.yDp + 22f
+    val top = (if (above) menu.yDp - h - 18f else menu.yDp + 22f)
+        .coerceIn(topPadDp + 8f, max(topPadDp + 8f, screenHeightDp - h - 38f))
     val pivotX = clamp((menu.xDp - x) / w, 0.1f, 0.9f)
     val pivotY = if (above) 1f else 0f
 
@@ -213,7 +226,8 @@ private fun LinkMenuOverlay(
                 .clip(shape)
         ) {
             KeyGlass(page, toneDark, 18f, 1f, { x }, { screenHeightDp - top - h })
-            Column(Modifier.fillMaxSize().padding(6.dp)) {
+            Box(Modifier.matchParentSize().background(surface.paper.copy(.84f)))
+            Column(Modifier.fillMaxSize().padding(6.dp).verticalScroll(rememberScrollState())) {
                 @Composable
                 fun LinkActionRow(icon: ImageVector, label: String, what: String) {
                     Row(
@@ -221,22 +235,44 @@ private fun LinkMenuOverlay(
                             .fillMaxWidth()
                             .height(ROW_DP.dp)
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable { onPick(what) }
+                            .clickable {
+                                when {
+                                    choosingSpace -> onSpace(what.toLong())
+                                    what == "spaces" -> choosingSpace = true
+                                    else -> onPick(what)
+                                }
+                            }
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Icon(icon, contentDescription = null, tint = surface.ink, modifier = Modifier.size(19.dp))
-                        Text(label, color = surface.ink, fontSize = 16.sp)
+                        Text(label, color = surface.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                LinkActionRow(MugiIcons.Layers, "在后台打开", "behind")
-                LinkActionRow(MugiIcons.Plus, "在新标签页打开", "front")
-                LinkActionRow(
-                    if (saved) MugiIcons.BookmarkFilled else MugiIcons.Bookmark,
-                    if (saved) "取消收藏" else "收藏",
-                    "save",
-                )
+                if (choosingSpace) {
+                    for (space in otherSpaces) {
+                        LinkActionRow(MugiIcons.Layers, space.emoji + " " + space.name, space.id.toString())
+                    }
+                } else if (menu.image != null) {
+                    LinkActionRow(MugiIcons.Scan, "识别二维码", "scan")
+                    LinkActionRow(MugiIcons.Download, "保存图片", "saveImage")
+                    LinkActionRow(MugiIcons.Copy, "复制图片", "copyImage")
+                    LinkActionRow(MugiIcons.Share, "分享图片", "shareImage")
+                    if (menu.image.url != null) LinkActionRow(MugiIcons.Plus, "新标签页打开图片", "openImage")
+                }
+                if (!choosingSpace && menu.url != null) {
+                    LinkActionRow(MugiIcons.Layers, "在后台打开", "behind")
+                    LinkActionRow(MugiIcons.Plus, "在新标签页打开", "front")
+                    if (otherSpaces.isNotEmpty()) LinkActionRow(MugiIcons.Layers, "在其他空间打开", "spaces")
+                    LinkActionRow(MugiIcons.Copy, "复制链接", "copyLink")
+                    LinkActionRow(MugiIcons.Share, "分享链接", "shareLink")
+                    LinkActionRow(
+                        if (saved) MugiIcons.BookmarkFilled else MugiIcons.Bookmark,
+                        if (saved) "取消收藏" else "收藏",
+                        "save",
+                    )
+                }
             }
         }
     }
@@ -287,6 +323,12 @@ internal fun BrowserScreen(
     var dodge by remember { mutableStateOf<Float?>(null) }
     var handJob by remember { mutableStateOf<Job?>(null) }
     var panel by remember { mutableStateOf<Panel?>(null) }
+    var tool by remember { mutableStateOf<Tool?>(null) }
+    var scanImage by remember { mutableStateOf<ScanSource?>(null) }
+    fun showTool(next: Tool?) {
+        scanImage = null
+        tool = next
+    }
     var sheet by remember { mutableStateOf<SheetName?>(null) }
     var sharedFile by remember { mutableStateOf<android.net.Uri?>(null) }
     var sharedTextState by remember { mutableStateOf<String?>(null) }
@@ -299,9 +341,11 @@ internal fun BrowserScreen(
     val web = content.usesWebView(current)
     val autoHide = web && settings.immersive
     // Keep the address visible briefly when the same tab leaves its start page.
-    var compact by remember(current.id, settings.immersive) { mutableStateOf(autoHide) }
+    val dock = remember(current.id, settings.immersive) {
+        SpringFloat(if (autoHide) 0f else DOCK_OPEN, scope)
+    }
     LaunchedEffect(home) {
-        if (home) compact = false
+        if (home) dock.snap(DOCK_OPEN)
         else if (panel == Panel.SPACE) panel = null
     }
     var query by remember { mutableStateOf(TextFieldValue("")) }
@@ -404,7 +448,7 @@ internal fun BrowserScreen(
     var showMenu by remember { mutableStateOf(false) }
     fun openPanel(p: Panel) {
         if (p != Panel.SPACE) showMenu = p == Panel.MORE
-        compact = false
+        dock.snap(DOCK_OPEN)
         if (p == Panel.ADDRESS) {
             val initText = if (url == START) "" else url
             query = TextFieldValue(initText, TextRange(0, initText.length))
@@ -425,7 +469,16 @@ internal fun BrowserScreen(
     // Handle external links and shared import payloads arriving while the browser screen is active.
     LaunchedEffect(externalEvent) {
         val event = externalEvent ?: return@LaunchedEffect
+        showTool(null)
+        linkMenu = null
         when (event) {
+            is dev.mugi.browser.ExternalEvent.ScanImage -> {
+                closePanel()
+                sheet = null
+                managerOpen = false
+                scanImage = ScanSource.Photo(event.uri)
+                tool = Tool.SCAN
+            }
             is dev.mugi.browser.ExternalEvent.OpenUrl -> {
                 closePanel()
                 sheet = null
@@ -447,6 +500,7 @@ internal fun BrowserScreen(
             closePanel()
             panel = null
             managerOpen = false
+            showTool(null)
             sharedTextState = sharedImportText
             onConsumeSharedImportText()
             sheet = SheetName.MIGRATION
@@ -455,9 +509,10 @@ internal fun BrowserScreen(
 
     // System Back gesture / button hierarchy
     BackHandler(
-        enabled = linkMenu != null || sheet != null || managerOpen || panel != null || guideIndex != null || current.canGoBack
+        enabled = tool != null || linkMenu != null || sheet != null || managerOpen || panel != null || guideIndex != null || current.canGoBack
     ) {
         when {
+            tool != null -> showTool(null)
             linkMenu != null -> linkMenu = null
             sheet != null -> sheet = null
             managerOpen -> managerOpen = false
@@ -471,11 +526,12 @@ internal fun BrowserScreen(
     val navBottomDp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding().value
     val imeBottomDp = WindowInsets.ime.asPaddingValues().calculateBottomPadding().value
     val restBottomDp = max(navBottomDp + 18f, 34f)
-    val obscured = switching || managerOpen || managerShown || panel != null || sheet != null ||
+    val obscured = tool != null || switching || managerOpen || managerShown || panel != null || sheet != null ||
         linkMenu != null || guideIndex != null || imeBottomDp > navBottomDp || peek != null
     SideEffect {
-        content.setPreviewBottomInset(if (obscured) null else
-            ((restBottomDp + KEY_DP + 14f) * density.density).toInt())
+        // Keep the raised ball out of the WebView thumbnail and glass sample.
+        val clearance = if (autoHide) KEY_DP / 2 + BALL_LIFT_DP + 14f else KEY_DP + 14f
+        content.setPreviewBottomInset(if (obscured) null else ((restBottomDp + clearance) * density.density).toInt())
     }
     val editing = panel == Panel.ADDRESS
     var keyboardShown by remember(editing) { mutableStateOf(false) }
@@ -490,6 +546,7 @@ internal fun BrowserScreen(
             settings = { sheet = SheetName.SETTINGS },
             bookmarks = { sheet = SheetName.BOOKMARKS },
             history = { sheet = SheetName.HISTORY },
+            scan = { showTool(Tool.SCAN) },
             downloads = { sheet = SheetName.DOWNLOADS },
             address = { openPanel(Panel.ADDRESS) },
             select = { send(Action.ShowBookmark(space.id, it)) },
@@ -593,7 +650,7 @@ internal fun BrowserScreen(
             val spaceRows = state.spaces.size + if (canAddSpace) 2 else 1
             val spaceAt = state.spaces.indexOfFirst { it.id == state.spaceId }.coerceAtLeast(0)
             val spaceIndicatorY = rememberSpringTo(spaceAt * ROW_DP, Motion.Move, threshold = 0.1f)
-            val moreRows = 8 + if (state.closed.isNotEmpty()) 1 else 0
+            val moreRows = 9 + if (state.closed.isNotEmpty()) 1 else 0
             val saved = state.bookmarks.any { it.url == url }
             val webTyping = web && imeVisible && panel == null
             val dockInset = when {
@@ -602,15 +659,15 @@ internal fun BrowserScreen(
                 autoHide -> 0f
                 else -> restBottomDp - navBottomDp + KEY_DP + 8f
             }
-            LaunchedEffect(autoHide, compact, screenTouched, obscured, webTyping, current.id, url) {
-                if (autoHide && webTyping) compact = true
-                if (autoHide && !compact && !screenTouched && !obscured) {
+            LaunchedEffect(dock, autoHide, screenTouched, obscured, webTyping, url) {
+                if (autoHide && webTyping) dock.snap(0f)
+                if (autoHide && !screenTouched && !obscured) {
                     delay(3000)
-                    compact = true
+                    if (dock.value > 0f) dock.tween(0f, 450, Motion.EaseInOut)
                 }
             }
             val canSwipeDock by rememberUpdatedState(autoHide && !obscured)
-            val chromeHidden = webTyping || switching || dodge != null || (compact && panel == null) || guideHides
+            val chromeHidden = tool != null || webTyping || switching || dodge != null || guideHides
             val surface = surfacePaletteOf(toneDark)
 
             val pageLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
@@ -648,32 +705,19 @@ internal fun BrowserScreen(
                     onScroll = { yPx, _, _ ->
                         if (home) homeScroll.floatValue = (yPx / density.density).coerceAtMost(HOME_ADDRESS_TOP)
                     },
+                    onImageHold = { pos, link, image ->
+                        val point = (pos - rootOffsetInWindow) / density.density
+                        linkMenu = LinkMenuState(link, point.x, point.y, image)
+                    },
                     onLinkHold = { heldUrl, posInWin ->
                         val localX = (posInWin.x - rootOffsetInWindow.x) / density.density
                         val localY = (posInWin.y - rootOffsetInWindow.y) / density.density
                         linkMenu = LinkMenuState(heldUrl, localX, localY)
                     },
                     modifier = Modifier.fillMaxSize().zIndex(1f).padding(bottom = dockInset.dp)
-                        .pointerInput(current.id, url, autoHide) {
+                        .pointerInput(dock, url, autoHide, settings.quiet) {
                             if (!autoHide) return@pointerInput
-                            awaitEachGesture {
-                                val down = awaitFirstDown(false, PointerEventPass.Initial)
-                                if (!canSwipeDock) return@awaitEachGesture
-                                // Observe the page without consuming taps or relying on WebView scrollY.
-                                // Nested chat feeds and pages with no scroll range work the same way.
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    val finger = event.changes.singleOrNull() ?: break
-                                    if (!canSwipeDock || finger.id != down.id) break
-                                    val delta = (finger.position - down.position) / density.density
-                                    val hide = dockSwipe(delta.x, delta.y)
-                                    if (hide != null) {
-                                        compact = hide
-                                        break
-                                    }
-                                    if (!finger.pressed) break
-                                }
-                            }
+                            trackDock(dock, settings.quiet) { canSwipeDock }
                         }.then(
                             if (web) Modifier.previewGlass(pageLayer) { content.preview(current) }
                             else Modifier.glassSource(pageLayer)
@@ -868,6 +912,7 @@ internal fun BrowserScreen(
                     page = pageLayer,
                     screenWidthDp = screenWidthDp,
                     bottomDp = addressBottomDp,
+                    reveal = { if (autoHide && panel == null) dockStage(dock.value, 2) else 1f },
                     homeBottom = if (atHeader) remember(homeScroll, viewportHeight, topPadDp) {
                         val base = viewportHeight - topPadDp - HOME_ADDRESS_TOP - KEY_DP
                         { base + homeScroll.floatValue }
@@ -876,7 +921,8 @@ internal fun BrowserScreen(
                     restWidthDp = if (atHeader) screenWidthDp - 2f * EDGE_DP else addrW + KEY_DP,
                     openLeftDp = if (showMenu) clamp(moreLeft, EDGE_DP, max(EDGE_DP, screenWidthDp - EDGE_DP - moreW)) else EDGE_DP,
                     openWidthDp = if (showMenu) moreW else (screenWidthDp - EDGE_DP * 2f).coerceAtLeast(220f),
-                    openHeightDp = if (showMenu) moreRows * ROW_DP + 48f + 18f
+                    openHeightDp = if (showMenu) minOf(moreRows * ROW_DP + 66f,
+                        (viewportHeight - restBottomDp - topPadDp - 8f).coerceAtLeast(120f))
                         else 52f + if (hints.isNotEmpty()) hints.size * 56f + 6f else 0f,
                     isOpen = panel == Panel.ADDRESS || panel == Panel.MORE,
                     hidden = chromeHidden,
@@ -929,41 +975,45 @@ internal fun BrowserScreen(
                     if (showMenu) {
                         CompositionLocalProvider(LocalSlidePick provides moreSlidePick) {
                             Column(modifier = Modifier.fillMaxSize().padding(6.dp)) {
-                                MenuRowItem("more_settings", MugiIcons.Settings2, "设置", surface) {
-                                    act { sheet = SheetName.SETTINGS }
-                                }
-                                MenuRowItem("more_history", MugiIcons.Clock, "历史", surface) {
-                                    act { sheet = SheetName.HISTORY }
-                                }
-                                MenuRowItem("more_bookmarks", MugiIcons.Bookmark, "书签", surface) {
-                                    act { sheet = SheetName.BOOKMARKS }
-                                }
-                                MenuRowItem("more_downloads", MugiIcons.Download, "下载", surface) {
-                                    act { sheet = SheetName.DOWNLOADS }
-                                }
-                                MenuRowItem("more_import", MugiIcons.Undo2, "从浏览器迁移", surface) {
-                                    act { sheet = SheetName.MIGRATION }
-                                }
-                                MenuRowItem(
-                                    "more_hand",
-                                    MugiIcons.ArrowLeftRight,
-                                    if (settings.left) "换到右手" else "换到左手",
-                                    surface,
-                                ) {
-                                    act { setHand(!settings.left) }
-                                }
-                                if (state.closed.isNotEmpty()) {
-                                    MenuRowItem("more_restore", MugiIcons.Undo2, "恢复关闭的标签页", surface) {
-                                        act { send(Action.Restore()) }
+                                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                    MenuRowItem("more_settings", MugiIcons.Settings2, "设置", surface) {
+                                        act { sheet = SheetName.SETTINGS }
+                                    }
+                                    MenuRowItem("more_history", MugiIcons.Clock, "历史", surface) {
+                                        act { sheet = SheetName.HISTORY }
+                                    }
+                                    MenuRowItem("more_bookmarks", MugiIcons.Bookmark, "书签", surface) {
+                                        act { sheet = SheetName.BOOKMARKS }
+                                    }
+                                    MenuRowItem("more_downloads", MugiIcons.Download, "下载", surface) {
+                                        act { sheet = SheetName.DOWNLOADS }
+                                    }
+                                    MenuRowItem("more_tools", MugiIcons.LayoutGrid, "工具箱", surface) {
+                                        act { showTool(Tool.DRAWER) }
+                                    }
+                                    MenuRowItem("more_import", MugiIcons.Undo2, "从浏览器迁移", surface) {
+                                        act { sheet = SheetName.MIGRATION }
+                                    }
+                                    MenuRowItem(
+                                        "more_hand",
+                                        MugiIcons.ArrowLeftRight,
+                                        if (settings.left) "换到右手" else "换到左手",
+                                        surface,
+                                    ) {
+                                        act { setHand(!settings.left) }
+                                    }
+                                    if (state.closed.isNotEmpty()) {
+                                        MenuRowItem("more_restore", MugiIcons.Undo2, "恢复关闭的标签页", surface) {
+                                            act { send(Action.Restore()) }
+                                        }
+                                    }
+                                    MenuRowItem("more_close", MugiIcons.X, "关闭标签页", surface) {
+                                        act { send(Action.Commit(close = setOf(current.id))) }
+                                    }
+                                    MenuRowItem("more_new", MugiIcons.Plus, "新标签页", surface) {
+                                        act { send(Action.NewTab()) }
                                     }
                                 }
-                                MenuRowItem("more_close", MugiIcons.X, "关闭标签页", surface) {
-                                    act { send(Action.Commit(close = setOf(current.id))) }
-                                }
-                                MenuRowItem("more_new", MugiIcons.Plus, "新标签页", surface) {
-                                    act { send(Action.NewTab()) }
-                                }
-
                                 Spacer(Modifier.height(6.dp))
                                 Row(modifier = Modifier.fillMaxWidth().height(48.dp)) {
                                     @Composable
@@ -1108,15 +1158,15 @@ internal fun BrowserScreen(
                 MagicKey(
                     handle = magicHandle,
                     screenWidthDp = screenWidthDp,
-                    screenHeightDp = screenHeightDp,
+                    screenHeightDp = viewportHeight,
                     bottomDp = restBottomDp,
                     tabs = mru,
                     spaceId = space.id,
                     toneDark = toneDark,
-                    compact = compact && !switching && panel == null,
+                    dock = dock,
                     dir = dir,
-                    disabled = panel != null || managerOpen || sheet != null || linkMenu != null,
-                    hidden = managerShown || editing || webTyping,
+                    disabled = tool != null || panel != null || managerOpen || sheet != null || linkMenu != null,
+                    hidden = tool != null || managerShown || editing || webTyping,
                     canRestore = state.closed.isNotEmpty(),
                     doubleTap = settings.doubleTap,
                     pullNew = settings.pullNew,
@@ -1130,7 +1180,7 @@ internal fun BrowserScreen(
                     onNew = { send(Action.NewTab()) },
                     onRestore = { send(Action.Restore()) },
                     onManager = {
-                        compact = false
+                        dock.snap(DOCK_OPEN)
                         managerOpen = true
                     },
                     onGesture = onGesture,
@@ -1186,21 +1236,40 @@ internal fun BrowserScreen(
                 linkMenu?.let { menu ->
                     LinkMenuOverlay(
                         page = pageLayer,
-                        screenHeightDp = screenHeightDp,
+                        screenHeightDp = viewportHeight,
                         menu = menu,
+                        otherSpaces = state.spaces.filter { state.spaceLimit > 1 && it.id != space.id },
+                        onSpace = { id ->
+                            linkMenu = null
+                            menu.url?.let { browser.openInSpace(id, it) }
+                        },
                         screenWidthDp = screenWidthDp,
                         topPadDp = topPadDp,
                         toneDark = toneDark,
                         saved = state.bookmarks.any { it.url == menu.url },
-                        onPick = { what ->
-                            val targetUrl = menu.url
-                            val origin = OffsetDp(menu.xDp, menu.yDp)
+                        onPick = pick@{ what ->
                             linkMenu = null
+                            val image = menu.image
+                            if (image != null) when (what) {
+                                "scan" -> {
+                                    scanImage = ScanSource.PageImage(image.capture)
+                                    tool = Tool.SCAN
+                                }
+                                "openImage" -> image.url?.let { send(Action.NewTab(it)) }
+                                "saveImage" -> if (image.url != null) content.saveImage(current, image.url)
+                                    else scope.launch { context.exportPicture(image, PictureAction.SAVE) }
+                                "copyImage" -> scope.launch { context.exportPicture(image, PictureAction.COPY) }
+                                "shareImage" -> scope.launch { context.exportPicture(image, PictureAction.SHARE) }
+                            }
+                            val targetUrl = menu.url ?: return@pick
+                            val origin = OffsetDp(menu.xDp, menu.yDp)
                             when (what) {
+                                "copyLink" -> context.copyText(targetUrl)
+                                "shareLink" -> context.shareLink(targetUrl)
                                 "save" -> send(Action.Bookmark(targetUrl))
                                 "front" -> send(Action.NewTab(targetUrl))
                                 "behind" -> {
-                                    compact = false
+                                    dock.snap(DOCK_OPEN)
                                     magicHandle.swallow(origin) {
                                         send(Action.NewTab(targetUrl, background = true))
                                     }
@@ -1210,6 +1279,17 @@ internal fun BrowserScreen(
                         onClose = { linkMenu = null },
                     )
                 }
+
+                BrowserTools(
+                    tool, current, content, pageLayer, toneDark, settings, scanImage,
+                    onTool = ::showTool,
+                    onSettings = { send(Action.UpdateSettings(it)) },
+                    onHand = { setHand(!settings.left) },
+                    onOpen = { target ->
+                        showTool(null)
+                        send(if (home) Action.Go(target) else Action.NewTab(target))
+                    },
+                )
 
                 // 12. Full-Screen Slide-Up Sheets (History / Bookmarks / Settings / Spaces, z = 40)
                 SheetOverlay(
@@ -1225,7 +1305,6 @@ internal fun BrowserScreen(
                             setHand(updated.left)
                         }
                         send(Action.UpdateSettings(updated))
-                        if (!updated.immersive) compact = false
                     },
                     onDispatch = send,
                     onGo = { targetUrl ->
@@ -1234,7 +1313,7 @@ internal fun BrowserScreen(
                     },
                     onGuide = {
                         sheet = null
-                        compact = false
+                        dock.snap(DOCK_OPEN)
                         replay()
                     },
                     onClose = { sheet = null },

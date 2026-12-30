@@ -24,8 +24,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // versionCode rule: major*10000 + minor*100 + patch (CI enforces this for android-vX.Y.Z)
-        versionCode = 101
-        versionName = "0.1.1"
+        versionCode = 102
+        versionName = "0.1.2"
     }
     signingConfigs {
         if (hasReleaseSigning) {
@@ -74,6 +74,8 @@ android {
 kotlin { jvmToolchain(17) }
 
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.3")
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.core:core-ktx:1.15.0")

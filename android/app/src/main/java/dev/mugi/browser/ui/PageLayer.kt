@@ -44,6 +44,7 @@ fun PageStage(
     swipe: SpringFloat,
     content: BrowserContent,
     onScroll: (yPx: Int, deltaPx: Int, atEnd: Boolean) -> Unit,
+    onImageHold: dev.mugi.browser.contract.OnImageHold,
     onLinkHold: (url: String, positionInWindow: Offset) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -213,6 +214,7 @@ fun PageStage(
                     tab = current,
                     modifier = Modifier.fillMaxSize(),
                     onScroll = onScroll,
+                    onImageHold = onImageHold,
                     onLinkHold = onLinkHold,
                 )
             }

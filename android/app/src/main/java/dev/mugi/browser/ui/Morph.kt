@@ -190,6 +190,7 @@ fun Morph(
     hidden: Boolean,
     toneDark: Boolean,
     homeBottom: (() -> Float)? = null,
+    reveal: () -> Float = { 1f },
     hideDelayMs: Long = 0L,
     pointerX: () -> Float,
     trigger: @Composable (onPressDown: () -> Unit, onPressUp: () -> Unit) -> Unit,
@@ -269,6 +270,7 @@ fun Morph(
     val atTop = anchor.value.coerceIn(0f, 1f) * (1f - expansion)
     fun bottom() = if (atTop == 0f) bottomDp else
         mix(bottomDp, (homeBottom ?: lastHome.value)?.invoke() ?: bottomDp, atTop)
+    fun slideDp() = max(y.value, (1f - reveal()) * (bottomDp + KEY_DP + 24f))
     val corner = mix(mix(KEY_DP / 2f, 20f, expansion), 15f, atTop)
     val shape = RoundedCornerShape(corner.dp)
 
@@ -292,8 +294,8 @@ fun Morph(
                     }
                 }
                 .graphicsLayer {
-                    translationY = with(density) { (y.value * (1f - atTop)).dp.toPx() }
-                    alpha = 1f - atTop * (y.value / KEY_DP).coerceIn(0f, 1f)
+                    translationY = with(density) { (slideDp() * (1f - atTop)).dp.toPx() }
+                    alpha = reveal() * (1f - atTop * (y.value / KEY_DP).coerceIn(0f, 1f))
                     val sc = press.value
                     scaleX = sc
                     scaleY = sc
@@ -310,7 +312,7 @@ fun Morph(
                 KeyGlass(
                     page, toneDark, corner, expansion,
                     leftDp = { mix(rl.value, ol.value, p.value) },
-                    bottomDp = { bottom() - y.value },
+                    bottomDp = { bottom() - slideDp() },
                 )
             }
             if (atTop > 0f) {

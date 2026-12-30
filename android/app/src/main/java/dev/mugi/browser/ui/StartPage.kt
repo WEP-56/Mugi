@@ -102,6 +102,7 @@ internal fun HomeSearch(color: Color, open: () -> Unit) {
 internal class StartActions(
     val settings: () -> Unit, val bookmarks: () -> Unit, val history: () -> Unit,
     val address: () -> Unit, val select: (String) -> Unit,
+    val scan: () -> Unit,
     val downloads: () -> Unit = {},
 )
 
@@ -155,6 +156,10 @@ internal fun StartPageView(
             BasicText(state.space.name, modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                 style = TextStyle(color = ink, fontSize = 36.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = actions.scan),
+                contentAlignment = Alignment.Center) {
+                Icon(MugiIcons.Scan, "扫一扫", tint = ink, modifier = Modifier.size(21.dp))
+            }
             Box(Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = actions.downloads),
                 contentAlignment = Alignment.Center) {
                 Icon(MugiIcons.Download, "下载", tint = ink, modifier = Modifier.size(21.dp))

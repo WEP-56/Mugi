@@ -27,6 +27,7 @@ internal sealed interface ExternalEvent {
     val id: Long
     data class OpenUrl(val url: String, override val id: Long) : ExternalEvent
     /** Shared HTML / bookmark / archive / text document handed over by another app. */
+    data class ScanImage(val uri: Uri, override val id: Long) : ExternalEvent
     data class ImportFile(val uri: Uri, val label: String, override val id: Long) : ExternalEvent
 }
 
@@ -80,7 +81,10 @@ internal class BrowserModel(app: Application) : AndroidViewModel(app) {
                 if (stream != null) {
                     val label = stream.lastPathSegment ?: "共享文件"
                     if (guide != null) finish()
-                    mutablePending.value = ExternalEvent.ImportFile(stream, label, eventSeq++)
+                    mutablePending.value = if (intent.type?.startsWith("image/") == true) {
+                        if (stream.scheme != "content") return
+                        ExternalEvent.ScanImage(stream, eventSeq++)
+                    } else ExternalEvent.ImportFile(stream, label, eventSeq++)
                 } else {
                     val text = intent.getStringExtra(Intent.EXTRA_TEXT)
                     val urls = ExternalLinks.fromSharedText(text)

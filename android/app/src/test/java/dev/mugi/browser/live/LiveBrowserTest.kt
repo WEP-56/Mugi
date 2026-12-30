@@ -13,6 +13,25 @@ class LiveBrowserTest {
     private val url = "https://example.org/Test?q=One"
     private fun send(a: Action) = live.dispatch(a)
 
+    @Test fun openLinkInAnotherSpaceLeavesSourceAndItsHistoryAlone() {
+        visit()
+        val source = state.current
+        send(NewSpace)
+        val target = state.spaceId
+        send(SwitchSpace(1))
+        live.openInSpace(-1, url)
+        assertEquals(1, state.space.tabs.size)
+        val destination = "https://example.com/other"
+        live.openInSpace(target, destination)
+        assertEquals(target, state.spaceId)
+        assertEquals(destination, state.current.page.url)
+        assertEquals(2, state.space.tabs.size)
+        assertTrue(state.history.isEmpty())
+        send(SwitchSpace(1))
+        assertEquals(source, state.current)
+        assertEquals(url, state.history.single().page.url)
+    }
+
     @Test fun deckSelectionSurvivesRestartAndStaysInItsSpace() {
         val second = "https://example.com/"
         send(BookmarkAdd(listOf(url, second)))

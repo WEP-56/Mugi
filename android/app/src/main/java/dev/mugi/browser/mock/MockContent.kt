@@ -160,6 +160,7 @@ class MockContent(private val browser: Browser) : BrowserContent {
         tab: Tab,
         modifier: Modifier,
         onScroll: (Int, Int, Boolean) -> Unit,
+        onImageHold: dev.mugi.browser.contract.OnImageHold,
         onLinkHold: (String, Offset) -> Unit,
     ) = key(tab.id, tab.revision) {
         val state by browser.state.collectAsState()

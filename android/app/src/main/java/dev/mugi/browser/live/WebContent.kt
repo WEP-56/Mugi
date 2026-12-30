@@ -66,6 +66,30 @@ internal class WebContent(
     }
     private var lastReload: Pair<Long, Long>? = null
 
+    override fun saveImage(tab: Tab, url: String) {
+        val view = views[tab.id]?.view ?: return
+        actions.download(url, null, null, view.settings.userAgentString)
+    }
+
+    override fun find(tab: Tab, query: String, result: (Int, Int) -> Unit) {
+        val view = views[tab.id]?.view ?: return
+        view.setFindListener { index, count, done ->
+            if (done) result(if (count == 0) 0 else index + 1, count)
+        }
+        view.findAllAsync(query)
+    }
+
+    override fun nextMatch(tab: Tab, forward: Boolean) {
+        views[tab.id]?.view?.findNext(forward)
+    }
+
+    override fun clearFind(tab: Tab) {
+        views[tab.id]?.view?.apply {
+            setFindListener(null)
+            clearMatches()
+        }
+    }
+
     override fun usesWebView(tab: Tab) = tab.page.url != START
     override fun loadingProgress(tab: Tab) = progress[tab.id]
     override fun preview(tab: Tab) = images[tab.id]
@@ -266,7 +290,7 @@ internal class WebContent(
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Viewport(tab: Tab, modifier: Modifier, onScroll: (Int, Int, Boolean) -> Unit,
-                          onLinkHold: (String, Offset) -> Unit) {
+                          onImageHold: OnImageHold, onLinkHold: (String, Offset) -> Unit) {
         val state by browser.state.collectAsState()
         val palette = LocalMugiPalette.current
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -317,6 +341,7 @@ internal class WebContent(
                         // children, even when the user cycles through many live tabs.
                         previous?.scroll = null
                         previous?.hold = null
+                        previous?.imageHold = null
                         previous?.view?.visibility = View.INVISIBLE
                         for (i in host.childCount - 1 downTo 0) {
                             val child = host.getChildAt(i)
@@ -332,12 +357,14 @@ internal class WebContent(
                     }
                     owner.scroll = onScroll
                     owner.hold = onLinkHold
+                    owner.imageHold = onImageHold
                 },
                 onRelease = {
                     val owner = it.tag as? WebTab
                     if (owner != null && owner.view.parent === it) {
                         owner.scroll = null
                         owner.hold = null
+                        owner.imageHold = null
                     }
                     it.removeAllViews()
                 },

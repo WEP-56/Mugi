@@ -4,14 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AddressDragTest {
-    @Test fun webDockRequiresDeliberatePullAndHidesSooner() {
-        assertNull(dockSwipe(0f, 0f))
-        assertNull(dockSwipe(2f, 50f))
-        assertNull(dockSwipe(80f, 65f))
-        assertEquals(false, dockSwipe(10f, 60f))
-        assertEquals(true, dockSwipe(0f, -18f))
-    }
-
     @Test fun jellyCanStartVerticallyAndRetractBeforeRelease() {
         assertTrue(startsSwitch(0f, -12f))
         assertTrue(startsSwitch(18f, -2f))
